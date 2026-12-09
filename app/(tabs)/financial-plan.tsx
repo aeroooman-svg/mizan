@@ -1090,8 +1090,10 @@ export default function FinancialPlanScreen() {
     const baseMonthlySaving = plan.monthlySaving || Math.max(0, (plan.monthlyIncome || 0) - (plan.monthlyExpense || 0));
 
     const getProjectedCumulative = (targetMonths: number) => {
-      let cumulative = selectedWallet?.initialBalance || 0;
-      for (let k = 0; k < targetMonths; k++) {
+      // Anchor to actual current net savings (wallet + goals + net ROSCA - debts + loans)
+      // and project forward only for future months beyond the current month.
+      let cumulative = actualSavings;
+      for (let k = monthsElapsed + 1; k < targetMonths; k++) {
         const monthDateK = new Date(created);
         monthDateK.setMonth(created.getMonth() + k);
         const mK = monthDateK.getMonth();
@@ -1105,27 +1107,7 @@ export default function FinancialPlanScreen() {
           ? (plannedIncK - plannedExpK)
           : baseMonthlySaving;
 
-        const monthTxK = walletTransactions.filter(tx => {
-          const d = new Date(tx.date);
-          return d.getMonth() === mK && d.getFullYear() === yK;
-        });
-        const hasActualK = monthTxK.length > 0;
-
-        if (k <= monthsElapsed) {
-          if (hasActualK) {
-            const actualIncK = monthTxK
-              .filter(tx => (tx.type === 'income' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id))
-              .reduce((s, tx) => s + tx.amount, 0);
-            const actualExpK = monthTxK
-              .filter(tx => (tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id))
-              .reduce((s, tx) => s + tx.amount, 0);
-            cumulative += (actualIncK - actualExpK);
-          } else {
-            cumulative += plannedSavingK;
-          }
-        } else {
-          cumulative += plannedSavingK;
-        }
+        cumulative += plannedSavingK;
       }
       return cumulative;
     };
@@ -1761,6 +1743,7 @@ export default function FinancialPlanScreen() {
           walletTransactions={walletTransactions}
           selectedWallet={selectedWallet}
           currencySymbol={sym}
+          currentNetSavings={actualSavings}
           colors={colors}
           styles={styles}
           t={t}

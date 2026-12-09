@@ -426,6 +426,29 @@ export default function SpendingHeatmapWidget({
           </View>
 
           {/* Quick Insights Summary Bar */}
+          {viewType === 'expense' && (
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                borderColor: 'rgba(239, 68, 68, 0.25)',
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary }}>
+                {loc('💸 إجمالي مصروفات الشهر', '💸 Monthly Total Spent', '💸 ഈ മാസത്തെ ആകെ ചെലവ്')}
+              </Text>
+              <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 15, color: '#EF4444' }}>
+                {formatCurrency(stats.grandTotal, language)} {currencySymbol}
+              </Text>
+            </View>
+          )}
           <View style={styles.insightsBar}>
             {viewType === 'expense' ? (
               <>

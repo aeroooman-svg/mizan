@@ -14,6 +14,7 @@ interface MonthlyBreakdownTimelineProps {
   walletTransactions: any[];
   selectedWallet: any;
   currencySymbol: string;
+  currentNetSavings?: number;
   colors: any;
   styles: any;
   t: any;
@@ -29,6 +30,7 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
   walletTransactions,
   selectedWallet,
   currencySymbol,
+  currentNetSavings,
   colors,
   styles,
   t,
@@ -118,42 +120,47 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
           const actualMonthSaving = actualMonthIncome - actualMonthExpense;
           const hasActualData = monthTx.length > 0;
 
-          // Cumulative savings
-          const initialWalletBalance = selectedWallet?.initialBalance || 0;
-          let cumulativeSavings = initialWalletBalance;
-
-          for (let k = 0; k <= i; k++) {
-            const monthDateK = new Date(created);
-            monthDateK.setMonth(created.getMonth() + k);
-            const mK = monthDateK.getMonth();
-            const yK = monthDateK.getFullYear();
-            const monthKeyK = `${yK}-${(mK + 1).toString().padStart(2, '0')}`;
-
-            const customOverrideK = plan.customMonthlyOverrides?.[monthKeyK];
-            const plannedIncK = customOverrideK?.income ?? plan.monthlyIncome;
-            const plannedExpK = customOverrideK?.expense ?? plan.monthlyExpense;
-            const plannedSavingK = plannedIncK - plannedExpK;
-
+          // Helper for a month's net cash flow (excluding debt loans, and returning 0 for empty months)
+          const getMonthActualNetFlow = (mK: number, yK: number) => {
             const monthTxK = walletTransactions.filter(tx => {
               const d = new Date(tx.date);
               return d.getMonth() === mK && d.getFullYear() === yK;
             });
-            const hasActualK = monthTxK.length > 0;
+            if (monthTxK.length === 0) return 0;
+            const actualIncK = monthTxK
+              .filter(tx => (tx.type === 'income' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id))
+              .reduce((s, tx) => s + tx.amount, 0);
+            const actualExpK = monthTxK
+              .filter(tx => (tx.type === 'expense' && tx.category !== 'debt_loan' && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal') || (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal'))
+              .reduce((s, tx) => s + tx.amount, 0);
+            return actualIncK - actualExpK;
+          };
 
-            if (k <= monthsElapsed) {
-              if (hasActualK) {
-                const actualIncK = monthTxK
-                  .filter(tx => (tx.type === 'income' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id))
-                  .reduce((s, tx) => s + tx.amount, 0);
-                const actualExpK = monthTxK
-                  .filter(tx => (tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id))
-                  .reduce((s, tx) => s + tx.amount, 0);
-                cumulativeSavings += (actualIncK - actualExpK);
-              } else {
-                cumulativeSavings += plannedSavingK;
-              }
-            } else {
-              cumulativeSavings += plannedSavingK;
+          // Cumulative savings anchored to true currentNetSavings (no phantom empty-month savings or ROSCA double-counting)
+          const anchorSavings = currentNetSavings !== undefined
+            ? currentNetSavings
+            : (selectedWallet?.initialBalance || 0);
+          let cumulativeSavings = anchorSavings;
+
+          if (i < monthsElapsed) {
+            // Walk backwards from current month's actual net savings
+            for (let k = monthsElapsed; k > i; k--) {
+              const monthDateK = new Date(created);
+              monthDateK.setMonth(created.getMonth() + k);
+              cumulativeSavings -= getMonthActualNetFlow(monthDateK.getMonth(), monthDateK.getFullYear());
+            }
+          } else if (i > monthsElapsed) {
+            // Project forward from current month's actual net savings using planned monthly savings
+            for (let k = monthsElapsed + 1; k <= i; k++) {
+              const monthDateK = new Date(created);
+              monthDateK.setMonth(created.getMonth() + k);
+              const mK = monthDateK.getMonth();
+              const yK = monthDateK.getFullYear();
+              const monthKeyK = `${yK}-${(mK + 1).toString().padStart(2, '0')}`;
+              const customOverrideK = plan.customMonthlyOverrides?.[monthKeyK];
+              const plannedIncK = customOverrideK?.income ?? plan.monthlyIncome;
+              const plannedExpK = customOverrideK?.expense ?? plan.monthlyExpense;
+              cumulativeSavings += (plannedIncK - plannedExpK);
             }
           }
 
