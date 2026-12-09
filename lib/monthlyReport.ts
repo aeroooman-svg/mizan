@@ -8,6 +8,7 @@
 import { Transaction, Wallet } from './storage';
 import { getCategoryName } from './i18n';
 import { formatCurrency } from './categories';
+import { isJameyaPayoutTransaction } from './jameyaStorage';
 
 export interface MonthlyReportData {
   monthName: string;
@@ -62,7 +63,7 @@ export function generateMonthlyReport(
   });
 
   const totalIncome = currentMonthTx
-    .filter((t) => (t.type === 'income' && t.category !== 'debt_loan') || (t.type === 'transfer' && wallet && t.toWalletId === wallet.id))
+    .filter((t) => (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) || (t.type === 'transfer' && wallet && t.toWalletId === wallet.id))
     .reduce((s, t) => s + t.amount, 0);
 
   const pureExpense = currentMonthTx

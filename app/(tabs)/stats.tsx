@@ -25,7 +25,7 @@ import { getCategoryName } from '@/lib/i18n';
 import MonthlyDigestModal from '@/components/MonthlyDigestModal';
 import Svg, { Circle, Rect, Text as SvgText, Path, Defs, LinearGradient as SvgGradient, Stop, G } from 'react-native-svg';
 import { getBudgetsForWallet, setCategoryBudget, removeCategoryBudget } from '@/lib/budgetStorage';
-import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
+import { getJameyas, Jameya, getJameyaTotalNetBalance, isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
 import { getDebts, Debt } from '@/lib/debtStorage';
 import { getGoals, SavingsGoal } from '@/lib/goalStorage';
 import { getAllTags, Tag, parseTransactionTags } from '@/lib/tagStorage';
@@ -244,7 +244,7 @@ export default function StatsScreen() {
       });
 
       const income = txns
-        .filter(t => t.type === 'income' && t.category !== 'debt_loan')
+        .filter(t => t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t))
         .reduce((s, t) => s + t.amount, 0);
 
       const expense = txns
@@ -287,7 +287,7 @@ export default function StatsScreen() {
       if (isExpense) {
         return t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan';
       } else {
-        return t.type === 'income' && t.category !== 'debt_loan';
+        return t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t);
       }
     });
 
@@ -623,7 +623,7 @@ export default function StatsScreen() {
       });
       data.push({
         day: d,
-        income: dayTxns.filter(t => (t.type === 'income' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id)).reduce((s, t) => s + t.amount, 0),
+        income: dayTxns.filter(t => (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id)).reduce((s, t) => s + t.amount, 0),
         expense: dayTxns.filter(t => ((t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id)) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal').reduce((s, t) => s + t.amount, 0),
       });
     }
@@ -702,7 +702,7 @@ export default function StatsScreen() {
 
   // Recalculate income/expense totals for selected month
   const monthlyIncome = useMemo(() => {
-    return monthlyTransactions.filter(t => t.type === 'income' && t.category !== 'debt_loan').reduce((s, t) => s + t.amount, 0);
+    return monthlyTransactions.filter(t => t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)).reduce((s, t) => s + t.amount, 0);
   }, [monthlyTransactions]);
 
   const monthlyExpense = useMemo(() => {
@@ -732,7 +732,7 @@ export default function StatsScreen() {
   // Yearly aggregates and comprehensive insights
   const yearlyIncome = useMemo(() => {
     return yearlyTransactions
-      .filter(t => t.type === 'income' && t.category !== 'debt_loan')
+      .filter(t => t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t))
       .reduce((s, t) => s + t.amount, 0);
   }, [yearlyTransactions]);
 

@@ -19,6 +19,7 @@ import { useLanguage } from '@/lib/LanguageContext';
 import { Transaction } from '@/lib/storage';
 import { formatCurrency, getCategoryById } from '@/lib/categories';
 import { getCategoryName } from '@/lib/i18n';
+import { isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -126,8 +127,8 @@ export default function SpendingHeatmapWidget({
         // Direct transfers between accounts/wallets
         matches = tx.type === 'transfer';
       } else if (viewType === 'income') {
-        // Pure income (excluding debt loans)
-        matches = tx.type === 'income' && tx.category !== 'debt_loan';
+        // Pure income (excluding debt loans and ROSCA payouts)
+        matches = tx.type === 'income' && tx.category !== 'debt_loan' && !isJameyaPayoutTransaction(tx);
       }
 
       if (!matches) return;

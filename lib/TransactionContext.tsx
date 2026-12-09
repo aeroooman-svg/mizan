@@ -21,7 +21,7 @@ import { Alert } from 'react-native';
 import { deleteFinancialPlan } from './planStorage';
 import { deleteBudgetsForWallet } from './budgetStorage';
 import { deleteInstallmentsForWallet } from './installmentStorage';
-import { deleteJameyasForWallet } from './jameyaStorage';
+import { deleteJameyasForWallet, isJameyaPayoutTransaction } from './jameyaStorage';
 import { getCustomCategories, saveCustomCategory, updateCustomCategory as updateCustomCatInStorage, deleteCustomCategory as deleteCustomCatFromStorage, CustomCategory } from './customCategories';
 import { getRecurringTransactions, updateRecurringTransaction, deleteRecurringTransaction, RecurringTransaction } from './recurringStorage';
 import { getGoals, deleteGoal, getRules, deleteRule } from './goalStorage';
@@ -297,7 +297,7 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
   const totalIncome = useMemo(() => {
     if (!selectedWallet) return 0;
     return monthlyTransactions
-      .filter(t => (t.type === 'income' && t.category !== 'debt_loan') || (t.type === 'transfer' && t.toWalletId === selectedWallet.id))
+      .filter(t => (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) || (t.type === 'transfer' && t.toWalletId === selectedWallet.id))
       .reduce((sum, t) => {
         if (t.type === 'transfer' && t.toWalletId === selectedWallet.id) {
           const fromW = wallets.find(w => w.id === t.walletId);
