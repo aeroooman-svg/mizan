@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { FinancialPlan } from '@/lib/planStorage';
 import { formatCurrency } from '@/lib/categories';
+import { isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
 
 interface MonthlyBreakdownTimelineProps {
   plan: FinancialPlan;
@@ -107,34 +108,37 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
           const plannedExp = customOverride?.expense ?? plan.monthlyExpense;
           const plannedSaving = plannedInc - plannedExp;
 
-          const monthTx = walletTransactions.filter(tx => {
-            const d = new Date(tx.date);
-            return d.getMonth() === m && d.getFullYear() === y;
-          });
-          const actualMonthIncome = monthTx
-            .filter(tx => (tx.type === 'income' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id))
-            .reduce((s, tx) => s + tx.amount, 0);
-          const actualMonthExpense = monthTx
-            .filter(tx => (tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id))
-            .reduce((s, tx) => s + tx.amount, 0);
-          const actualMonthSaving = actualMonthIncome - actualMonthExpense;
-          const hasActualData = monthTx.length > 0;
-
-          // Helper for a month's net cash flow (excluding debt loans, and returning 0 for empty months)
-          const getMonthActualNetFlow = (mK: number, yK: number) => {
+          // Unified helper for operational monthly net savings flow:
+          // Excludes ROSCA installment deposits (jameya_savings), ROSCA payouts (isJameyaPayoutTransaction),
+          // debt/loan transfers (debt_loan), and ATM cash withdrawals so both Actual and Cumulative Total stay 100% consistent.
+          const getMonthOperationalFlow = (mK: number, yK: number) => {
             const monthTxK = walletTransactions.filter(tx => {
               const d = new Date(tx.date);
               return d.getMonth() === mK && d.getFullYear() === yK;
             });
-            if (monthTxK.length === 0) return 0;
-            const actualIncK = monthTxK
-              .filter(tx => (tx.type === 'income' && tx.category !== 'debt_loan') || (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id))
+            const hasTx = monthTxK.length > 0;
+            if (!hasTx) return { hasTx: false, income: 0, expense: 0, net: 0 };
+
+            const income = monthTxK
+              .filter(tx =>
+                (tx.type === 'income' && tx.category !== 'debt_loan' && !isJameyaPayoutTransaction(tx)) ||
+                (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal')
+              )
               .reduce((s, tx) => s + tx.amount, 0);
-            const actualExpK = monthTxK
-              .filter(tx => (tx.type === 'expense' && tx.category !== 'debt_loan' && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal') || (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal'))
+
+            const expense = monthTxK
+              .filter(tx =>
+                (tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan' && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal') ||
+                (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal')
+              )
               .reduce((s, tx) => s + tx.amount, 0);
-            return actualIncK - actualExpK;
+
+            return { hasTx: true, income, expense, net: income - expense };
           };
+
+          const currentCardFlow = getMonthOperationalFlow(m, y);
+          const actualMonthSaving = currentCardFlow.net;
+          const hasActualData = currentCardFlow.hasTx;
 
           // Cumulative savings anchored to true currentNetSavings (no phantom empty-month savings or ROSCA double-counting)
           const anchorSavings = currentNetSavings !== undefined
@@ -147,7 +151,7 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
             for (let k = monthsElapsed; k > i; k--) {
               const monthDateK = new Date(created);
               monthDateK.setMonth(created.getMonth() + k);
-              cumulativeSavings -= getMonthActualNetFlow(monthDateK.getMonth(), monthDateK.getFullYear());
+              cumulativeSavings -= getMonthOperationalFlow(monthDateK.getMonth(), monthDateK.getFullYear()).net;
             }
           } else if (i > monthsElapsed) {
             // Project forward from current month's actual net savings using planned monthly savings
