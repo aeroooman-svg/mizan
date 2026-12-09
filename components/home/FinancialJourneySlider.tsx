@@ -20,7 +20,7 @@ import { Transaction } from '@/lib/storage';
 import { formatCurrency, getCategoryById } from '@/lib/categories';
 import { getCategoryName } from '@/lib/i18n';
 import { getRecurringTransactions, RecurringTransaction } from '@/lib/recurringStorage';
-import { getJameyas, Jameya } from '@/lib/jameyaStorage';
+import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 interface FinancialJourneySliderProps {
@@ -180,12 +180,7 @@ export default function FinancialJourneySlider({
   const pulseTopCategoryObj = pulseStats.topCatId ? getCategoryById(pulseStats.topCatId) : null;
 
   const totalJameyaSavings = useMemo(() => {
-    return jameyaItems.reduce((sum, j) => {
-      const sharesCount = j.sharesCount || 1;
-      const singleShareVal = j.singleShareAmount || (j.monthlyAmount / sharesCount);
-      const paidForOneShare = singleShareVal * j.paidMonthsCount;
-      return sum + (paidForOneShare * sharesCount);
-    }, 0);
+    return getJameyaTotalNetBalance(jameyaItems);
   }, [jameyaItems]);
 
   const totalSavedInGoals = goals.reduce((s, g) => s + (g.savedAmount || 0), 0);
@@ -555,16 +550,22 @@ export default function FinancialJourneySlider({
                   </Text>
                 </Pressable>
 
-                {/* ROSCA Jameya Savings */}
+                {/* ROSCA Jameya Savings / Obligation */}
                 <Pressable onPress={() => router.push('/jameya' as any)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <MaterialCommunityIcons name="piggy-bank" size={13} color="#0D7C66" />
-                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 11, color: colors.textSecondary }}>
-                      {loc(`مدفوعات الجمعيات (ادخار ${jameyaItems.length}):`, `ROSCA Savings (${jameyaItems.length}):`, `ചിട്ടി സമ്പാദ്യം (${jameyaItems.length}):`)}
+                    <MaterialCommunityIcons
+                      name="piggy-bank"
+                      size={13}
+                      color={totalJameyaSavings < 0 ? '#EF4444' : totalJameyaSavings > 0 ? '#0D7C66' : colors.textSecondary}
+                    />
+                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 11, color: totalJameyaSavings < 0 ? '#EF4444' : colors.textSecondary }}>
+                      {totalJameyaSavings < 0
+                        ? loc(`التزامات الجمعيات (${jameyaItems.length}):`, `ROSCA Obligations (${jameyaItems.length}):`, `ചിട്ടി ബാധ്യതകൾ (${jameyaItems.length}):`)
+                        : loc(`صافي مدخرات الجمعيات (${jameyaItems.length}):`, `ROSCA Net Savings (${jameyaItems.length}):`, `ചിട്ടി സമ്പാദ്യം (${jameyaItems.length}):`)}
                     </Text>
                   </View>
-                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11, color: '#0D7C66' }}>
-                    +{formatCurrency(totalJameyaSavings, language)} {currencySymbol}
+                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11, color: totalJameyaSavings < 0 ? '#EF4444' : totalJameyaSavings > 0 ? '#0D7C66' : colors.textSecondary }}>
+                    {totalJameyaSavings > 0 ? '+' : totalJameyaSavings < 0 ? '-' : ''}{formatCurrency(Math.abs(totalJameyaSavings), language)} {currencySymbol}
                   </Text>
                 </Pressable>
 

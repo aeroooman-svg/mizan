@@ -30,7 +30,7 @@ import { getGoals } from '@/lib/goalStorage';
 import { getDebts } from '@/lib/debtStorage';
 import { getRecurringTransactions, RecurringTransaction } from '@/lib/recurringStorage';
 import { getInstallmentPlans, InstallmentPlan } from '@/lib/installmentStorage';
-import { getJameyas, Jameya } from '@/lib/jameyaStorage';
+import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
 import Svg, { Circle, Rect } from 'react-native-svg';
 import Methodology3DSelector from '@/components/Methodology3DSelector';
 import { KakeiboSection } from '@/components/financial-plan/KakeiboSection';
@@ -373,13 +373,13 @@ export default function FinancialPlanScreen() {
           setDebts(debtsData.filter((d: any) => d.walletId === walletId));
           setRecurringList(recData.filter((r: any) => (r.walletId === walletId || r.toWalletId === walletId) && r.isActive));
           setInstallmentList(instData.filter((i: any) => (i.walletId === walletId || i.toWalletId === walletId) && i.remainingMonths > 0));
-          setJameyaList(jamData.filter((j: any) => j.walletId === walletId && j.paidMonthsCount < j.totalMonths));
+          setJameyaList(jamData.filter((j: any) => j.walletId === walletId));
         } else {
           setGoals(goalsData);
           setDebts(debtsData);
           setRecurringList(recData.filter((r: any) => r.isActive));
           setInstallmentList(instData.filter((i: any) => i.remainingMonths > 0));
-          setJameyaList(jamData.filter((j: any) => j.paidMonthsCount < j.totalMonths));
+          setJameyaList(jamData);
         }
       } catch (err) {
         console.error('Error loading plan integration data:', err);
@@ -404,7 +404,9 @@ export default function FinancialPlanScreen() {
   }, [installmentList]);
 
   const totalJameyaMonthly = useMemo(() => {
-    return jameyaList.reduce((sum, jam) => sum + (jam.monthlyAmount || 0), 0);
+    return jameyaList
+      .filter(jam => (jam.paidMonthsCount || 0) < (jam.totalMonths || 0))
+      .reduce((sum, jam) => sum + (jam.monthlyAmount || 0), 0);
   }, [jameyaList]);
 
   const totalConsumerCommitments = totalRecurringMonthly + totalInstallmentsMonthly;
@@ -1053,7 +1055,7 @@ export default function FinancialPlanScreen() {
     const unpaidLoans = debts.filter(d => d.type === 'debt_to_me' && d.status !== 'paid').reduce((sum, d) => sum + (d.amount - (d.paidAmount || 0)), 0);
     const walletNetBalance = (selectedWallet?.initialBalance || 0) + allTimeIncome - allTimeExpense;
     
-    const totalJameyaAccumulatedSavings = jameyaList.reduce((sum, j) => sum + ((j.paidMonthsCount || 0) * (j.monthlyAmount || 0)), 0);
+    const totalJameyaAccumulatedSavings = getJameyaTotalNetBalance(jameyaList);
     const actualSavings = walletNetBalance + totalSavedInGoals + totalJameyaAccumulatedSavings - unpaidDebts + unpaidLoans;
     
     const isCompleted = plan.savingsGoal > 0
@@ -1582,13 +1584,15 @@ export default function FinancialPlanScreen() {
               </View>
             )}
 
-            {totalJameyaAccumulatedSavings > 0 && (
+            {totalJameyaAccumulatedSavings !== 0 && (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: '#10B981' }}>
-                  {loc('مدخرات الجمعيات 🤝', 'Jameya Savings 🤝', 'ചിട്ടി സമ്പാദ്യം 🤝')}
+                <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: totalJameyaAccumulatedSavings > 0 ? '#10B981' : '#EF4444' }}>
+                  {totalJameyaAccumulatedSavings > 0
+                    ? loc('صافي مدخرات الجمعيات 🤝', 'Jameya Net Savings 🤝', 'ചിട്ടി സമ്പാദ്യം 🤝')
+                    : loc('التزامات الجمعيات 🤝', 'Jameya Obligations 🤝', 'ചിട്ടി ബാധ്യതകൾ 🤝')}
                 </Text>
-                <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: '#10B981' }}>
-                  +{formatCurrency(totalJameyaAccumulatedSavings)} {sym}
+                <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: totalJameyaAccumulatedSavings > 0 ? '#10B981' : '#EF4444' }}>
+                  {totalJameyaAccumulatedSavings > 0 ? '+' : '-'}{formatCurrency(Math.abs(totalJameyaAccumulatedSavings))} {sym}
                 </Text>
               </View>
             )}

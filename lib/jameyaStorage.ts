@@ -21,6 +21,53 @@ export interface Jameya {
 const JAMEYAS_KEY = '@mizan_jameyas';
 const LEGACY_JAMEYAS_KEY = '@masarif_jameyas';
 
+/**
+ * Full pot value for a single share = singleShareAmount * totalMonths.
+ * Example: 100 KWD/share × 8 months = 800 KWD per payout turn.
+ */
+export function getJameyaPotPerShare(j: Jameya): number {
+  const sharesCount = j.sharesCount || 1;
+  const singleShareAmount = j.singleShareAmount || ((j.monthlyAmount || 0) / sharesCount);
+  return singleShareAmount * (j.totalMonths || 0);
+}
+
+/**
+ * Total amount paid by the user so far (including installments settled via net payout deduction).
+ */
+export function getJameyaTotalPaid(j: Jameya): number {
+  const paid = Math.min(j.paidMonthsCount || 0, j.totalMonths || 0);
+  return paid * (j.monthlyAmount || 0);
+}
+
+/**
+ * Gross value of payout turns already received by the user.
+ */
+export function getJameyaReceivedTotal(j: Jameya): number {
+  const potPerShare = getJameyaPotPerShare(j);
+  const payoutMonths = j.payoutMonths && j.payoutMonths.length > 0 ? j.payoutMonths : [j.payoutMonth || 1];
+  const receivedCount = j.receivedPayoutMonths
+    ? j.receivedPayoutMonths.length
+    : (j.isPayoutReceived ? payoutMonths.length : 0);
+  return receivedCount * potPerShare;
+}
+
+/**
+ * Net ROSCA position = Total Paid - Total Gross Payouts Received.
+ * - Positive (> 0): Net savings/asset still sitting in the circle owed to you.
+ * - Zero (0): Even — payouts received match what you have paid so far.
+ * - Negative (< 0): Net obligation/liability — you received payout early and owe remaining installments.
+ */
+export function getJameyaNetBalance(j: Jameya): number {
+  return getJameyaTotalPaid(j) - getJameyaReceivedTotal(j);
+}
+
+/**
+ * Sum of net ROSCA positions across a list of circles.
+ */
+export function getJameyaTotalNetBalance(list: Jameya[]): number {
+  return list.reduce((sum, j) => sum + getJameyaNetBalance(j), 0);
+}
+
 export async function getJameyas(): Promise<Jameya[]> {
   try {
     let data = await AsyncStorage.getItem(JAMEYAS_KEY);
@@ -173,6 +220,7 @@ export async function receiveJameyaPayout(
     const item = list[index];
     const sharesCount = item.sharesCount || 1;
     const singleShareAmount = item.singleShareAmount || (item.monthlyAmount / sharesCount);
+    const monthlyInstallment = item.monthlyAmount || (singleShareAmount * sharesCount);
     const payoutMonths = item.payoutMonths || [item.payoutMonth || 1];
     const receivedPayoutMonths = item.receivedPayoutMonths || [];
 
@@ -187,34 +235,46 @@ export async function receiveJameyaPayout(
       potAmountForOneShare = item.monthlyAmount * item.totalMonths;
     }
 
-    // If user selected net payout (deducting current month's installment share of 100)
-    const finalAmountToRecord = deductCurrentInstallment
-      ? Math.max(0, potAmountForOneShare - singleShareAmount)
+    const canDeductInstallment = deductCurrentInstallment && (item.paidMonthsCount || 0) < item.totalMonths;
+
+    // If user selected net payout, deduct their full monthly installment (all their shares, e.g. 200 for 2 shares -> 600 net)
+    // and mark that month's installment as settled so it isn't double-paid.
+    const finalAmountToRecord = canDeductInstallment
+      ? Math.max(0, potAmountForOneShare - monthlyInstallment)
       : potAmountForOneShare;
 
     const now = new Date().toISOString();
+    const currentMonthKey = now.substring(0, 7);
     const descSuffix = targetMonth ? ` (دور الشهر الـ ${targetMonth})` : '';
+    const netSuffix = canDeductInstallment ? ' - صافي بعد خصم القسط' : '';
 
     // Add Income transaction for the payout pot
-    await addTransactionFn({
-      id: `jam_payout_tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      amount: finalAmountToRecord,
-      type: 'income',
-      category: 'other_income',
-      description: `قبض جمعية: ${item.name}${descSuffix}`,
-      date: now,
-      createdAt: now,
-      walletId: item.walletId,
-    });
+    if (finalAmountToRecord > 0) {
+      await addTransactionFn({
+        id: `jam_payout_tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        amount: finalAmountToRecord,
+        type: 'income',
+        category: 'other_income',
+        description: `قبض جمعية: ${item.name}${descSuffix}${netSuffix}`,
+        date: now,
+        createdAt: now,
+        walletId: item.walletId,
+      });
+    }
 
     const updatedReceivedMonths = targetMonth
       ? [...receivedPayoutMonths, targetMonth]
       : payoutMonths;
 
     const allReceived = payoutMonths.every(m => updatedReceivedMonths.includes(m));
+    const updatedPaidCount = canDeductInstallment
+      ? Math.min(item.totalMonths, (item.paidMonthsCount || 0) + 1)
+      : item.paidMonthsCount;
 
     list[index] = {
       ...item,
+      paidMonthsCount: updatedPaidCount,
+      lastPaidMonth: canDeductInstallment ? currentMonthKey : item.lastPaidMonth,
       receivedPayoutMonths: updatedReceivedMonths,
       isPayoutReceived: allReceived,
     };

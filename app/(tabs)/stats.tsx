@@ -25,7 +25,7 @@ import { getCategoryName } from '@/lib/i18n';
 import MonthlyDigestModal from '@/components/MonthlyDigestModal';
 import Svg, { Circle, Rect, Text as SvgText, Path, Defs, LinearGradient as SvgGradient, Stop, G } from 'react-native-svg';
 import { getBudgetsForWallet, setCategoryBudget, removeCategoryBudget } from '@/lib/budgetStorage';
-import { getJameyas, Jameya } from '@/lib/jameyaStorage';
+import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
 import { getDebts, Debt } from '@/lib/debtStorage';
 import { getGoals, SavingsGoal } from '@/lib/goalStorage';
 import { getAllTags, Tag, parseTransactionTags } from '@/lib/tagStorage';
@@ -398,10 +398,7 @@ export default function StatsScreen() {
   }, [selectedWallet, walletTransactions.length]);
 
   const totalJameyaSavings = useMemo(() => {
-    return jameyaList.reduce((sum, j) => {
-      const paidCount = Math.min(j.paidMonthsCount || 0, j.totalMonths || 0);
-      return sum + (paidCount * j.monthlyAmount);
-    }, 0);
+    return getJameyaTotalNetBalance(jameyaList);
   }, [jameyaList]);
 
   const totalSavedInGoals = useMemo(() => {
@@ -1983,13 +1980,15 @@ export default function StatsScreen() {
                     </View>
                   )}
 
-                  {totalJameyaSavings > 0 && (
+                  {totalJameyaSavings !== 0 && (
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
-                      <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: '#10B981' }}>
-                        🤝 {loc('أصول ادخار الجمعيات', 'Jameya Savings Asset', 'ചിട്ടി സമ്പാദ്യ ആസ്തി')}
+                      <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: totalJameyaSavings > 0 ? '#10B981' : colors.expense }}>
+                        🤝 {totalJameyaSavings > 0
+                          ? loc('صافي أصول الجمعيات', 'Jameya Net Asset', 'ചിട്ടി സമ്പാദ്യ ആസ്തി')
+                          : loc('التزامات الجمعيات', 'Jameya Obligations', 'ചിട്ടി ബാധ്യതകൾ')}
                       </Text>
-                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: '#10B981' }}>
-                        +{formatCurrency(totalJameyaSavings)} {currencySymbol}
+                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: totalJameyaSavings > 0 ? '#10B981' : colors.expense }}>
+                        {totalJameyaSavings > 0 ? '+' : '-'}{formatCurrency(Math.abs(totalJameyaSavings))} {currencySymbol}
                       </Text>
                     </View>
                   )}

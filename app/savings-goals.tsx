@@ -34,7 +34,7 @@ import {
   SavingsGoal,
   SavingsRule,
 } from '@/lib/goalStorage';
-import { getJameyas, Jameya } from '@/lib/jameyaStorage';
+import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -90,10 +90,7 @@ export default function SavingsGoalsScreen() {
   // Executive Totals Computation
   const totalSavedAll = useMemo(() => goals.reduce((s, g) => s + (g.savedAmount || 0), 0), [goals]);
   const totalJameyaSaved = useMemo(() => {
-    return jameyas.reduce((sum, j) => {
-      const paid = Math.min(j.paidMonthsCount || 0, j.totalMonths || 0);
-      return sum + (paid * (j.monthlyAmount || 0));
-    }, 0);
+    return Math.max(0, getJameyaTotalNetBalance(jameyas));
   }, [jameyas]);
   const totalTargetAll = useMemo(() => goals.reduce((s, g) => s + (g.targetAmount || 0), 0), [goals]);
   const remainingAll = Math.max(0, totalTargetAll - totalSavedAll);

@@ -1236,7 +1236,10 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
                               isReceived && styles.payoutMonthChipReceived,
                               !isReceived && isCurrentTurn && styles.payoutMonthChipCurrent,
                             ]}
-                            onPress={() => setJameyaPayoutTarget({ item, month: mNum })}
+                            onPress={() => {
+                              setDeductCurrentInstallment((item.paidMonthsCount || 0) < item.totalMonths);
+                              setJameyaPayoutTarget({ item, month: mNum });
+                            }}
                           >
                             <Ionicons
                               name={isReceived ? 'checkmark-circle' : isCurrentTurn ? 'cash' : 'time-outline'}
@@ -1785,6 +1788,25 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
 
               {/* Net vs Gross Payout Option Selector */}
               <View style={{ width: '100%', marginVertical: 10, gap: 8 }}>
+                {((jameyaPayoutTarget.item.paidMonthsCount || 0) < jameyaPayoutTarget.item.totalMonths) && (
+                  <Pressable
+                    style={[styles.payoutOptionBox, deductCurrentInstallment && styles.payoutOptionBoxActive]}
+                    onPress={() => setDeductCurrentInstallment(true)}
+                  >
+                    <Ionicons name={deductCurrentInstallment ? 'radio-button-on' : 'radio-button-off'} size={18} color={deductCurrentInstallment ? colors.primary : colors.textSecondary} />
+                    <Text style={styles.payoutOptionText}>
+                      {isAr ? 'قبض الصافي بعد خصم قسطك الشهري واحتسابه مدفوعاً' : 'Net Pot (deduct monthly installment & mark paid)'} (
+                      {formatCurrency(
+                        Math.max(
+                          0,
+                          ((jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1))) * jameyaPayoutTarget.item.totalMonths) -
+                          (jameyaPayoutTarget.item.monthlyAmount || 0)
+                        )
+                      )} {currency})
+                    </Text>
+                  </Pressable>
+                )}
+
                 <Pressable
                   style={[styles.payoutOptionBox, !deductCurrentInstallment && styles.payoutOptionBoxActive]}
                   onPress={() => setDeductCurrentInstallment(false)}
@@ -1793,20 +1815,6 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
                   <Text style={styles.payoutOptionText}>
                     {isAr ? 'قبض الحصيلة الكاملة للأعضاء' : 'Full Pot'} (
                     {formatCurrency(((jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1))) * jameyaPayoutTarget.item.totalMonths))} {currency})
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={[styles.payoutOptionBox, deductCurrentInstallment && styles.payoutOptionBoxActive]}
-                  onPress={() => setDeductCurrentInstallment(true)}
-                >
-                  <Ionicons name={deductCurrentInstallment ? 'radio-button-on' : 'radio-button-off'} size={18} color={deductCurrentInstallment ? colors.primary : colors.textSecondary} />
-                  <Text style={styles.payoutOptionText}>
-                    {isAr ? 'قبض الصافي فقط بعد استقطاع حصتك' : 'Net Pot'} (
-                    {formatCurrency(
-                      ((jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1))) * jameyaPayoutTarget.item.totalMonths) -
-                      (jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1)))
-                    )} {currency})
                   </Text>
                 </Pressable>
               </View>

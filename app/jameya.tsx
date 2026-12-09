@@ -28,6 +28,8 @@ import {
   deleteJameya,
   payJameyaMonth,
   receiveJameyaPayout,
+  getJameyaNetBalance,
+  getJameyaPotPerShare,
 } from '@/lib/jameyaStorage';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -127,9 +129,9 @@ interface JameyaMetrics {
       const monthly = j.monthlyAmount || 0;
       const shares = j.sharesCount || 1;
       const singleShare = j.singleShareAmount || (monthly / shares);
-      const potPerShare = singleShare * j.totalMonths;
+      const potPerShare = getJameyaPotPerShare(j);
 
-      totalPaidSavings += paid * monthly;
+      totalPaidSavings += getJameyaNetBalance(j);
       totalRemainingToPay += remaining * monthly;
 
       // Payout tracking
@@ -349,10 +351,12 @@ interface JameyaMetrics {
           <View style={styles.heroTopRow}>
             <View>
               <Text style={[styles.heroSubtitle, { color: theme === 'dark' ? '#A7F3D0' : '#047857' }]}>
-                {isAr ? 'إجمالي المدخر في الجمعيات' : 'Total Saved in Circles'}
+                {metrics.totalPaidSavings < 0
+                  ? (isAr ? 'صافي التزامات الجمعيات' : 'Net ROSCA Obligation')
+                  : (isAr ? 'صافي المدخر في الجمعيات' : 'Net Saved in Circles')}
               </Text>
-              <Text style={[styles.heroMainAmount, { color: theme === 'dark' ? '#FFF' : '#065F46' }]}>
-                {formatCurrency(metrics.totalPaidSavings)} <Text style={{ fontSize: 16 }}>{currencySymbol}</Text>
+              <Text style={[styles.heroMainAmount, { color: metrics.totalPaidSavings < 0 ? '#F87171' : (theme === 'dark' ? '#FFF' : '#065F46') }]}>
+                {metrics.totalPaidSavings < 0 ? '-' : ''}{formatCurrency(Math.abs(metrics.totalPaidSavings))} <Text style={{ fontSize: 16 }}>{currencySymbol}</Text>
               </Text>
             </View>
             <View style={styles.heroIconBadge}>
@@ -678,7 +682,7 @@ interface JameyaMetrics {
                           key={pm}
                           onPress={() => {
                             Haptics.selectionAsync().catch(() => {});
-                            setDeductCurrentInstallment(false);
+                            setDeductCurrentInstallment((item.paidMonthsCount || 0) < item.totalMonths);
                             setPayoutTarget({ item, month: pm });
                           }}
                           style={({ pressed }) => [
@@ -918,26 +922,47 @@ interface JameyaMetrics {
               {isAr ? '🎉 استلام وقبض الجمعية' : '🎉 Receive Circle Payout'}
             </Text>
 
-            <Text style={[styles.confirmBody, { color: colors.textSecondary }]}>
-              {isAr
-                ? `مبارك! سيتم تسجيل قبض الجمعية كدخل وارد في محفظتك بمبلغ ${formatCurrency((payoutTarget?.item.singleShareAmount || 0) * (payoutTarget?.item.totalMonths || 1))} ${currencySymbol}.`
-                : `Congratulations! Payout will be recorded as income in your wallet (${formatCurrency((payoutTarget?.item.singleShareAmount || 0) * (payoutTarget?.item.totalMonths || 1))} ${currencySymbol}).`}
-            </Text>
+            {(() => {
+              const targetItem = payoutTarget?.item;
+              const fullPot = targetItem ? getJameyaPotPerShare(targetItem) : 0;
+              const monthlyInst = targetItem?.monthlyAmount || 0;
+              const canDeduct = targetItem ? (targetItem.paidMonthsCount || 0) < targetItem.totalMonths : false;
+              const isNet = deductCurrentInstallment && canDeduct;
+              const finalAmt = isNet ? Math.max(0, fullPot - monthlyInst) : fullPot;
 
-            {/* Checkbox: Deduct this month's installment share */}
-            <Pressable
-              onPress={() => setDeductCurrentInstallment(!deductCurrentInstallment)}
-              style={styles.checkboxRow}
-            >
-              <Ionicons
-                name={deductCurrentInstallment ? 'checkbox' : 'square-outline'}
-                size={20}
-                color={colors.primary}
-              />
-              <Text style={[styles.checkboxLabel, { color: colors.text }]}>
-                {isAr ? 'خصم قسط هذا الشهر تلقائياً من إجمالي القبض' : 'Deduct this month\'s installment share from pot'}
-              </Text>
-            </Pressable>
+              return (
+                <>
+                  <Text style={[styles.confirmBody, { color: colors.textSecondary }]}>
+                    {isAr
+                      ? isNet
+                        ? `مبارك! سيتم تسجيل صافي القبض كدخل في محفظتك بمبلغ ${formatCurrency(finalAmt)} ${currencySymbol} (بعد خصم قسطك الشهري ${formatCurrency(monthlyInst)} ${currencySymbol} واحتساب قسط الشهر مدفوعاً).`
+                        : `مبارك! سيتم تسجيل قبض الجمعية بالكامل كدخل وارد في محفظتك بمبلغ ${formatCurrency(finalAmt)} ${currencySymbol}.`
+                      : isNet
+                        ? `Congratulations! Net payout of ${formatCurrency(finalAmt)} ${currencySymbol} will be recorded in your wallet (after deducting your ${formatCurrency(monthlyInst)} ${currencySymbol} monthly installment and marking this month paid).`
+                        : `Congratulations! Full payout of ${formatCurrency(finalAmt)} ${currencySymbol} will be recorded as income in your wallet.`}
+                  </Text>
+
+                  {/* Checkbox: Deduct this month's full installment (all user shares) */}
+                  {canDeduct && (
+                    <Pressable
+                      onPress={() => setDeductCurrentInstallment(!deductCurrentInstallment)}
+                      style={styles.checkboxRow}
+                    >
+                      <Ionicons
+                        name={deductCurrentInstallment ? 'checkbox' : 'square-outline'}
+                        size={20}
+                        color={colors.primary}
+                      />
+                      <Text style={[styles.checkboxLabel, { color: colors.text }]}>
+                        {isAr
+                          ? `خصم قسطي الشهري (${formatCurrency(monthlyInst)} ${currencySymbol}) واعتبار الشهر مدفوعاً`
+                          : `Deduct my monthly installment (${formatCurrency(monthlyInst)} ${currencySymbol}) & mark month paid`}
+                      </Text>
+                    </Pressable>
+                  )}
+                </>
+              );
+            })()}
 
             <View style={styles.confirmActionsRow}>
               <Pressable
