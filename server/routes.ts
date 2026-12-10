@@ -382,7 +382,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "imageBase64 is required" });
       }
 
-      const apiKey = process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY || process.env.GOOGLE_VISION_API_KEY;
+      const apiKey = process.env.GOOGLE_VISION_API_KEY;
       if (!apiKey) {
         return res.status(500).json({ error: "Server OCR API key not configured" });
       }

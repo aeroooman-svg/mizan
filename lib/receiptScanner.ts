@@ -1,6 +1,7 @@
 import { normalizeArabicNumbers } from './arabicNumbers';
 import { parseBankSMS, ParsedBankSMS } from './smsParser';
 import * as FileSystem from 'expo-file-system';
+import { Platform } from 'react-native';
 
 export interface ReceiptItem {
   name: string;
@@ -197,16 +198,46 @@ export const SAMPLE_RECEIPTS: ScannedReceipt[] = [
 ];
 
 // ─────────────────────────────────────────────────────────
-// Google Cloud Vision API — Real OCR Implementation
+// Server-Side Secure OCR Proxy (Google Vision key stays on server only)
 // ─────────────────────────────────────────────────────────
 
-const VISION_API_KEY = process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY || '';
+const DEFAULT_PRODUCTION_OCR_URL = 'https://mizan-vert.vercel.app/api/ai/scan-receipt';
+
+function getSecureOcrEndpoint(): string {
+  if (Platform.OS === 'web') {
+    return '/api/ai/scan-receipt';
+  }
+  const domain = process.env.EXPO_PUBLIC_DOMAIN;
+  if (domain && !domain.includes('localhost') && !domain.includes('127.0.0.1')) {
+    const base = /^https?:\/\//i.test(domain) ? domain : `https://${domain}`;
+    return `${base.replace(/\/$/, '')}/api/ai/scan-receipt`;
+  }
+  return DEFAULT_PRODUCTION_OCR_URL;
+}
 
 /**
- * Convert a local image URI to base64 string for Vision API
+ * Convert a local image URI to base64 string for the secure server OCR proxy
  */
 async function imageToBase64(imageUri: string): Promise<string | null> {
   try {
+    if (imageUri.startsWith('data:')) {
+      const commaIdx = imageUri.indexOf(',');
+      return commaIdx !== -1 ? imageUri.slice(commaIdx + 1) : null;
+    }
+    if (Platform.OS === 'web') {
+      const res = await fetch(imageUri);
+      const blob = await res.blob();
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const idx = result.indexOf(',');
+          resolve(idx !== -1 ? result.slice(idx + 1) : null);
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    }
     const base64 = await FileSystem.readAsStringAsync(imageUri, {
       encoding: 'base64' as any,
     });
@@ -218,79 +249,20 @@ async function imageToBase64(imageUri: string): Promise<string | null> {
 }
 
 /**
- * Call Google Cloud Vision API to extract text from an image
- */
-async function callGoogleVisionOCR(base64Image: string): Promise<string | null> {
-  try {
-    const url = `https://vision.googleapis.com/v1/images:annotate?key=${VISION_API_KEY}`;
-    
-    const requestBody = {
-      requests: [
-        {
-          image: {
-            content: base64Image,
-          },
-          features: [
-            {
-              type: 'TEXT_DETECTION',
-              maxResults: 1,
-            },
-          ],
-          imageContext: {
-            languageHints: ['ar', 'en'],
-          },
-        },
-      ],
-    };
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.warn('Vision API error:', response.status, errorText);
-      return null;
-    }
-
-    const data = await response.json();
-    
-    // Extract the full text annotation
-    const textAnnotations = data.responses?.[0]?.textAnnotations;
-    if (textAnnotations && textAnnotations.length > 0) {
-      return textAnnotations[0].description || null;
-    }
-
-    // Try fullTextAnnotation as fallback
-    const fullText = data.responses?.[0]?.fullTextAnnotation?.text;
-    if (fullText) {
-      return fullText;
-    }
-
-    return null;
-  } catch (err) {
-    console.warn('Google Vision API call failed:', err);
-    return null;
-  }
-}
-
-/**
- * Check if real OCR is available (API key is configured)
+ * Check if real OCR is available (handled securely via server proxy)
  */
 export function isRealOCRAvailable(): boolean {
-  return VISION_API_KEY.length > 10;
+  return true;
 }
 
 /**
- * Scans a receipt image using secure server proxy or Google Cloud Vision API for real OCR text extraction,
+ * Scans a receipt image using the secure server proxy (/api/ai/scan-receipt),
  * then parses the extracted text using the intelligent parseReceiptText() engine.
- * 
- * Falls back to sample receipts ONLY if Vision API key is not configured.
+ *
+ * The Google Cloud Vision API key is NEVER included in client bundles.
+ * Falls back to sample receipts ONLY if the server OCR proxy is unreachable or unconfigured.
  */
 export async function scanReceiptImage(imageUri: string): Promise<ScannedReceipt> {
-  // Real OCR Flow
   try {
     // 1. Convert image to base64
     const base64 = await imageToBase64(imageUri);
@@ -300,10 +272,14 @@ export async function scanReceiptImage(imageUri: string): Promise<ScannedReceipt
 
     let extractedText: string | null = null;
 
-    // 2. Try Secure Server Proxy Endpoint First
+    // 2. Call Secure Server Proxy Endpoint (/api/ai/scan-receipt)
     try {
-      const { apiRequest } = await import('./query-client');
-      const response = await apiRequest('POST', '/api/ai/scan-receipt', { imageBase64: base64 });
+      const endpoint = getSecureOcrEndpoint();
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64 }),
+      });
       if (response.ok) {
         const data = await response.json();
         if (data && typeof data.text === 'string') {
@@ -311,15 +287,10 @@ export async function scanReceiptImage(imageUri: string): Promise<ScannedReceipt
         }
       }
     } catch (serverErr) {
-      // Backend not running or offline, proceed to client direct
+      console.warn('Secure OCR proxy unavailable:', serverErr);
     }
 
-    // 3. Client Direct Fallback
-    if (extractedText === null && isRealOCRAvailable()) {
-      extractedText = await callGoogleVisionOCR(base64);
-    }
-
-    // 4. Parse OCR text if obtained
+    // 3. Parse OCR text if obtained
     if (extractedText && extractedText.trim().length > 0) {
       const result = parseReceiptText(extractedText);
       return {
@@ -340,7 +311,7 @@ export async function scanReceiptImage(imageUri: string): Promise<ScannedReceipt
       };
     }
 
-    // If no real OCR available, fallback to demo samples
+    // If server OCR is unavailable/unconfigured, fallback to demo samples
     const idx = Math.abs(imageUri.length) % SAMPLE_RECEIPTS.length;
     return { ...SAMPLE_RECEIPTS[idx], date: new Date().toISOString() };
   } catch (err) {

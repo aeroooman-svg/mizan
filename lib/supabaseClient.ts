@@ -10,10 +10,10 @@ const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'sb_publi
 
 const REST_URL = `${SUPABASE_URL}/rest/v1`;
 
-function getHeaders(prefer?: string): Record<string, string> {
+function getHeaders(prefer?: string, accessToken?: string): Record<string, string> {
   const headers: Record<string, string> = {
     'apikey': SUPABASE_ANON_KEY,
-    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+    'Authorization': `Bearer ${accessToken || SUPABASE_ANON_KEY}`,
     'Content-Type': 'application/json',
   };
   if (prefer) {
@@ -26,13 +26,14 @@ function getHeaders(prefer?: string): Record<string, string> {
  * SELECT rows from a Supabase table.
  * @param table Table name (e.g. 'wallets', 'transactions', 'wallet_shares')
  * @param query PostgREST query string (e.g. 'share_code=eq.ABC123&select=*')
+ * @param accessToken Optional authenticated user JWT for RLS-protected tables
  */
-export async function supabaseGet<T = any>(table: string, query: string = 'select=*'): Promise<T[]> {
+export async function supabaseGet<T = any>(table: string, query: string = 'select=*', accessToken?: string): Promise<T[]> {
   try {
     const url = `${REST_URL}/${table}?${query}`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: getHeaders(),
+      headers: getHeaders(undefined, accessToken),
     });
     if (!res.ok) {
       const errText = await res.text();
@@ -52,13 +53,13 @@ export async function supabaseGet<T = any>(table: string, query: string = 'selec
  * @param data Row data or array of rows
  * @param onConflict Column(s) to handle conflict (default: 'id')
  */
-export async function supabaseUpsert<T = any>(table: string, data: any, onConflict: string = 'id'): Promise<T | null> {
+export async function supabaseUpsert<T = any>(table: string, data: any, onConflict: string = 'id', accessToken?: string): Promise<T | null> {
   try {
     const url = `${REST_URL}/${table}?on_conflict=${onConflict}`;
     const body = Array.isArray(data) ? data : [data];
     const res = await fetch(url, {
       method: 'POST',
-      headers: getHeaders('resolution=merge-duplicates,return=representation'),
+      headers: getHeaders('resolution=merge-duplicates,return=representation', accessToken),
       body: JSON.stringify(body),
     });
     if (!res.ok) {

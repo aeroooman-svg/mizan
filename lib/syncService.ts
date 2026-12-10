@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiRequest } from './query-client';
 import { Wallet, Transaction } from './storage';
+import { supabaseGet, supabaseUpsert } from './supabaseClient';
+import { AUTH_TOKEN_KEY } from './supabaseAuth';
 
 const TRANSACTIONS_KEY = '@mizan_transactions';
 const LEGACY_TRANSACTIONS_KEY = '@masarif_transactions';
@@ -9,6 +11,8 @@ const LEGACY_WALLETS_KEY = '@masarif_wallets';
 const USER_ID_KEY = '@mizan_user_id';
 const LEGACY_USER_ID_KEY = '@masarif_user_id';
 const LAST_SYNC_KEY = '@mizan_last_sync_time';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -60,69 +64,81 @@ export async function syncWithCloud(): Promise<SyncData | null> {
     let mergedWallets = [...localWallets];
     let mergedTxns = [...localTxns];
 
-    // 2. Try Primary Server API first
-    try {
-      const response = await apiRequest('POST', '/api/sync', {
-        wallets: localWallets,
-        transactions: localTxns,
-      });
+    // 2. Try Primary Server API first (only when a custom backend domain is configured)
+    if (process.env.EXPO_PUBLIC_DOMAIN) {
+      try {
+        const response = await apiRequest('POST', '/api/sync', {
+          wallets: localWallets,
+          transactions: localTxns,
+        });
 
-      if (response.ok) {
-        const mergedData: SyncData = await response.json();
-        if (mergedData && Array.isArray(mergedData.wallets) && Array.isArray(mergedData.transactions)) {
-          await AsyncStorage.setItem(WALLETS_KEY, JSON.stringify(mergedData.wallets));
-          await AsyncStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(mergedData.transactions));
-          const nowStr = new Date().toISOString();
-          lastSyncTime = nowStr;
-          await AsyncStorage.setItem(LAST_SYNC_KEY, nowStr);
-          updateSyncState('synced');
-          return mergedData;
+        if (response.ok) {
+          const mergedData: SyncData = await response.json();
+          if (mergedData && Array.isArray(mergedData.wallets) && Array.isArray(mergedData.transactions)) {
+            await AsyncStorage.setItem(WALLETS_KEY, JSON.stringify(mergedData.wallets));
+            await AsyncStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(mergedData.transactions));
+            const nowStr = new Date().toISOString();
+            lastSyncTime = nowStr;
+            await AsyncStorage.setItem(LAST_SYNC_KEY, nowStr);
+            updateSyncState('synced');
+            return mergedData;
+          }
         }
+      } catch (apiErr) {
+        console.warn('Primary server API sync unavailable, using authenticated Supabase sync:', apiErr);
       }
-    } catch (apiErr) {
-      console.warn('Primary server API endpoint notice, attempting Cloud Relay KV DB sync:', apiErr);
     }
 
-    // 3. Fallback Universal Cloud Relay DB (Works everywhere on Vercel & Mobile)
-    const cleanUserId = userId.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase();
-    const cloudUrl = `https://kvdb.io/mizan_user_cloud_v1/${cleanUserId}`;
-
-    // A. Fetch remote data from Cloud
-    try {
-      const getRes = await fetch(cloudUrl);
-      if (getRes.ok) {
-        const remoteData = await getRes.json();
-        if (remoteData && Array.isArray(remoteData.wallets)) {
-          const walletMap = new Map<string, Wallet>();
-          localWallets.forEach(w => walletMap.set(w.id, w));
-          remoteData.wallets.forEach((w: Wallet) => walletMap.set(w.id, w));
-          mergedWallets = Array.from(walletMap.values());
-        }
-        if (remoteData && Array.isArray(remoteData.transactions)) {
-          const txnMap = new Map<string, Transaction>();
-          localTxns.forEach(t => txnMap.set(t.id, t));
-          remoteData.transactions.forEach((t: Transaction) => txnMap.set(t.id, t));
-          mergedTxns = Array.from(txnMap.values());
-        }
-      }
-    } catch (cloudFetchErr) {
-      console.warn('Cloud Relay fetch notice:', cloudFetchErr);
+    // 3. Authenticated Supabase Cloud Sync (Protected by Row Level Security: auth.uid() = user_id)
+    const accessToken = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
+    if (!accessToken || !UUID_REGEX.test(userId)) {
+      // Local/guest user without an authenticated Supabase JWT: keep data strictly local (never upload publicly)
+      updateSyncState('idle');
+      return { wallets: mergedWallets, transactions: mergedTxns };
     }
 
-    // B. Publish merged data back to Cloud
+    // A. Fetch remote data owned by this authenticated user
+    let remoteFetched = false;
     try {
-      await fetch(cloudUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: cleanUserId,
-          wallets: mergedWallets,
-          transactions: mergedTxns,
-          lastSyncTime: new Date().toISOString(),
-        }),
-      });
-    } catch (cloudPostErr) {
-      console.warn('Cloud Relay post notice:', cloudPostErr);
+      const rows = await supabaseGet<{ wallets: Wallet[]; transactions: Transaction[]; updated_at?: string }>(
+        'user_cloud_sync',
+        `user_id=eq.${encodeURIComponent(userId)}&select=wallets,transactions,updated_at`,
+        accessToken
+      );
+      remoteFetched = true;
+      const remoteData = rows[0];
+      if (remoteData && Array.isArray(remoteData.wallets)) {
+        const walletMap = new Map<string, Wallet>();
+        remoteData.wallets.forEach((w: Wallet) => walletMap.set(w.id, w));
+        localWallets.forEach(w => walletMap.set(w.id, w));
+        mergedWallets = Array.from(walletMap.values());
+      }
+      if (remoteData && Array.isArray(remoteData.transactions)) {
+        const txnMap = new Map<string, Transaction>();
+        remoteData.transactions.forEach((t: Transaction) => txnMap.set(t.id, t));
+        localTxns.forEach(t => txnMap.set(t.id, t));
+        mergedTxns = Array.from(txnMap.values());
+      }
+    } catch (sbFetchErr) {
+      console.warn('Supabase sync fetch error:', sbFetchErr);
+    }
+
+    // B. Upsert merged data back to Supabase under the user's RLS-protected row
+    const upserted = await supabaseUpsert(
+      'user_cloud_sync',
+      {
+        user_id: userId,
+        wallets: mergedWallets,
+        transactions: mergedTxns,
+        updated_at: new Date().toISOString(),
+      },
+      'user_id',
+      accessToken
+    );
+
+    if (!upserted && !remoteFetched) {
+      updateSyncState('offline');
+      return null;
     }
 
     // C. Save merged dataset locally to primary & legacy keys for 100% data durability
