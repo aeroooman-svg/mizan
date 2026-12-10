@@ -465,22 +465,62 @@ export function matchCategoryFromText(text: string, type: 'income' | 'expense' |
 
 /**
  * Extracts numeric or spoken amount from any Arabic dialect string
+ * Supports:
+ * - Digits & decimals: "1.750", "150 ريال"
+ * - Subunits: "250 فلس" (0.25), "50 قرش" / "50 هللة" (0.5), "دينار و 250 فلس" (1.25)
+ * - Numeric + spoken fraction: "5 دينار ونص" (5.5), "3 وربع" (3.25)
+ * - Spoken singular/dual currencies: "دينار و" (1), "دينار ونص" (1.5), "دينارين" (2), "نص دينار" (0.5)
+ * - Spoken compound numbers with attached "و": "خمسة وعشرين دينار" (25), "ألفين وخمسمية" (2500)
  */
 export function extractArabicAmount(text: string): { amount: number | null; matchedPhrase: string | null } {
   const normalized = normalizeArabicNumbers(text);
+  const cleaned = cleanArabicText(normalized);
 
-  // 1. Direct regex for numbers (e.g., 150, 150.50, 150ج, 150 ريال)
-  const numericPattern = /(?:بـ?|ب|بقيمة|بمبلغ|حق|حساب|سعر|بـ)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:جنيه|جنيهات|ج\.م|ريال|ريالات|ر\.س|دينار|دنانير|د\.ك|درهم|دراهم|د\.إ|دولار|دولارات|يورو|ليرة|شيكل|قرش|فلس|egp|sar|kwd|aed|usd|eur)?/i;
+  // 0. Combined main unit + numeric subunit (e.g., "دينار و 250 فلس" -> 1.25, "5 دينار و 500 فلس" -> 5.5)
+  const mainPlusFilsMatch = normalized.match(
+    /(?:([0-9]+(?:\.[0-9]+)?)\s*)?(دينار|دينارين|دنانير|ريال|ريالين|جنيه|جنيهين|درهم|درهمين)\s*و?\s*([0-9]+)\s*(فلس|فلوس|قرش|قروش|هلله|هللة|هللات)/i
+  );
+  if (mainPlusFilsMatch) {
+    const leadingNum = mainPlusFilsMatch[1] ? parseFloat(mainPlusFilsMatch[1]) : null;
+    const unitWord = cleanArabicText(mainPlusFilsMatch[2]);
+    const baseVal = leadingNum !== null && !isNaN(leadingNum)
+      ? leadingNum
+      : (NORMALIZED_CURRENCIES[unitWord] || 1);
+    const subVal = parseFloat(mainPlusFilsMatch[3]);
+    const subUnit = cleanArabicText(mainPlusFilsMatch[4]);
+    const divisor = (subUnit === 'فلس' || subUnit === 'فلوس') ? 1000 : 100;
+    if (!isNaN(subVal)) {
+      return {
+        amount: Number((baseVal + subVal / divisor).toFixed(3)),
+        matchedPhrase: mainPlusFilsMatch[0],
+      };
+    }
+  }
+
+  // 1. Direct regex for numbers (with subunit & optional trailing fraction like "5 دينار ونص" or "250 فلس")
+  const numericPattern = /(?:بـ?|ب|بقيمة|بمبلغ|حق|حساب|سعر)?\s*([0-9]+(?:\.[0-9]+)?)\s*(جنيه|جنيهات|ج\.م|ريال|ريالات|ر\.س|دينار|دنانير|د\.ك|درهم|دراهم|د\.إ|دولار|دولارات|يورو|ليرة|ليره|شيكل|قرش|قروش|هللة|هلله|هللات|فلس|فلوس|egp|sar|kwd|aed|usd|eur)?(?:\s+(?:و\s*)?(نص|نصف|ونص|ونصف|ربع|وربع|تلت|ثلث|وتلت|وثلث))?/i;
   const numMatch = normalized.match(numericPattern);
   if (numMatch && numMatch[1]) {
-    const val = parseFloat(numMatch[1]);
+    let val = parseFloat(numMatch[1]);
     if (!isNaN(val) && val > 0) {
+      const unitRaw = numMatch[2] ? cleanArabicText(numMatch[2]) : '';
+      if (unitRaw === 'فلس' || unitRaw === 'فلوس') {
+        val = Number((val / 1000).toFixed(3));
+      } else if (unitRaw === 'قرش' || unitRaw === 'قروش' || unitRaw === 'هلله' || unitRaw === 'هللات') {
+        val = Number((val / 100).toFixed(3));
+      }
+      if (numMatch[3]) {
+        const fracRaw = cleanArabicText(numMatch[3]).replace(/^و/, '');
+        const fracVal = NORMALIZED_FRACTIONS[fracRaw];
+        if (fracVal !== undefined) {
+          val = Number((val + fracVal).toFixed(3));
+        }
+      }
       return { amount: val, matchedPhrase: numMatch[0] };
     }
   }
 
-  // 2. Dialect spoken composite amounts (e.g. ألفين وخمسمية، تلتمية وخمسين، ميتين، باكوين)
-  const cleaned = cleanArabicText(normalized);
+  // 2. Dialect spoken composite amounts (e.g. دينار و، دينار ونص، دينارين، نص دينار، خمسة وعشرين دينار، ألفين وخمسمية)
   const words = cleaned.split(/\s+/);
 
   let totalSpokenAmount = 0;
@@ -488,10 +528,49 @@ export function extractArabicAmount(text: string): { amount: number | null; matc
   let hasFoundNumber = false;
   let matchedTokens: string[] = [];
 
+  const resolveNumberWord = (token: string): number | undefined => {
+    if (NORMALIZED_BASIC_NUMBERS[token] !== undefined) return NORMALIZED_BASIC_NUMBERS[token];
+    if (token.startsWith('و') && token.length > 2) {
+      const stripped = token.slice(1);
+      if (NORMALIZED_BASIC_NUMBERS[stripped] !== undefined) return NORMALIZED_BASIC_NUMBERS[stripped];
+    }
+    return undefined;
+  };
+
+  const resolveFractionWord = (token: string): number | undefined => {
+    if (NORMALIZED_FRACTIONS[token] !== undefined) return NORMALIZED_FRACTIONS[token];
+    if (token.startsWith('و') && token.length > 2) {
+      const stripped = token.slice(1);
+      if (NORMALIZED_FRACTIONS[stripped] !== undefined) return NORMALIZED_FRACTIONS[stripped];
+    }
+    return undefined;
+  };
+
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
-    const numVal = NORMALIZED_BASIC_NUMBERS[w];
-    const fracVal = NORMALIZED_FRACTIONS[w];
+    if (w === 'و') continue;
+
+    // Check two-word phrases first (e.g. "تلات ارباع", "احد عشر")
+    if (i + 1 < words.length) {
+      const twoWord = `${w} ${words[i + 1]}`;
+      if (NORMALIZED_FRACTIONS[twoWord] !== undefined) {
+        hasFoundNumber = true;
+        matchedTokens.push(w, words[i + 1]);
+        currentSegment += NORMALIZED_FRACTIONS[twoWord];
+        i++;
+        continue;
+      }
+      if (NORMALIZED_BASIC_NUMBERS[twoWord] !== undefined) {
+        hasFoundNumber = true;
+        matchedTokens.push(w, words[i + 1]);
+        currentSegment += NORMALIZED_BASIC_NUMBERS[twoWord];
+        i++;
+        continue;
+      }
+    }
+
+    const numVal = resolveNumberWord(w);
+    const fracVal = resolveFractionWord(w);
     const currVal = NORMALIZED_CURRENCIES[w];
 
     if (numVal !== undefined) {
@@ -501,8 +580,6 @@ export function extractArabicAmount(text: string): { amount: number | null; matc
         if (currentSegment === 0) currentSegment = 1;
         totalSpokenAmount += currentSegment * numVal;
         currentSegment = 0;
-      } else if (numVal >= 100) {
-        currentSegment += numVal;
       } else {
         currentSegment += numVal;
       }
@@ -510,18 +587,28 @@ export function extractArabicAmount(text: string): { amount: number | null; matc
       hasFoundNumber = true;
       matchedTokens.push(w);
       currentSegment += fracVal;
-    } else if (currVal !== undefined && (w.endsWith('ين') || w.endsWith('ان'))) {
-      // Dual currencies like دينارين، جنيهين
-      hasFoundNumber = true;
-      matchedTokens.push(w);
-      totalSpokenAmount += currVal;
+    } else if (currVal !== undefined) {
+      if (w.endsWith('ين') || w.endsWith('ان')) {
+        // Dual currencies like دينارين، جنيهين، ريالين -> 2
+        hasFoundNumber = true;
+        matchedTokens.push(w);
+        totalSpokenAmount += currVal;
+      } else if (currVal === 1 && !hasFoundNumber && currentSegment === 0 && totalSpokenAmount === 0) {
+        // Standalone singular currency with no preceding number/fraction: e.g. "دينار و", "دينار ونص" -> 1
+        hasFoundNumber = true;
+        matchedTokens.push(w);
+        currentSegment += 1;
+      }
     }
   }
 
   totalSpokenAmount += currentSegment;
 
   if (hasFoundNumber && totalSpokenAmount > 0) {
-    return { amount: totalSpokenAmount, matchedPhrase: matchedTokens.join(' ') };
+    return {
+      amount: Number(totalSpokenAmount.toFixed(3)),
+      matchedPhrase: matchedTokens.join(' '),
+    };
   }
 
   return { amount: null, matchedPhrase: null };
@@ -590,14 +677,32 @@ export function parseTransactionText(
   let toWalletId: string | null = null;
 
   if (wallets && wallets.length > 0) {
+    // Score each wallet by position in text so transfers ("من كاش إلى بنك الكويت الوطني") preserve source -> target order
+    const matchedWalletPositions: { id: string; pos: number }[] = [];
+
     for (const w of wallets) {
       const cleanWName = cleanArabicText(w.name);
-      if (cleaned.includes(cleanWName)) {
-        if (!walletId) {
-          walletId = w.id;
-        } else if (type === 'transfer' && !toWalletId && walletId !== w.id) {
-          toWalletId = w.id;
-        }
+      const fullIdx = cleaned.indexOf(cleanWName);
+      if (fullIdx !== -1) {
+        matchedWalletPositions.push({ id: w.id, pos: fullIdx });
+        continue;
+      }
+      // Also match bilingual / multi-word wallet names (e.g. "كاش Cash" or "بنك الكويت الوطني NBK")
+      const arabicPart = cleanWName.replace(/[a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const englishPart = cleanWName.replace(/[\u0600-\u06FF]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (arabicPart.length >= 2 && cleaned.includes(arabicPart)) {
+        matchedWalletPositions.push({ id: w.id, pos: cleaned.indexOf(arabicPart) });
+      } else if (englishPart.length >= 2 && cleaned.includes(englishPart)) {
+        matchedWalletPositions.push({ id: w.id, pos: cleaned.indexOf(englishPart) });
+      }
+    }
+
+    matchedWalletPositions.sort((a, b) => a.pos - b.pos);
+    if (matchedWalletPositions.length > 0) {
+      walletId = matchedWalletPositions[0].id;
+      if (type === 'transfer' && matchedWalletPositions.length > 1) {
+        const second = matchedWalletPositions.find(m => m.id !== walletId);
+        if (second) toWalletId = second.id;
       }
     }
 
@@ -629,8 +734,10 @@ export function parseTransactionText(
 
   const noiseKeywords = [
     'صرفت', 'دفعت', 'شريت', 'اشتريت', 'جبت', 'تقضيت', 'حاسبت', 'سددت', 'خلصت', 'كريت', 'حول', 'حولت',
-    'جنيه', 'جنيهات', 'ريال', 'ريالات', 'دينار', 'دنانير', 'درهم', 'دراهم', 'دولار', 'دولارات', 'يورو',
-    'كاش', 'cash', 'من', 'في', 'على', 'بـ', 'ب', 'حق', 'حساب', 'سعر', 'قيمة', 'مصاريف', 'مصروف'
+    'جنيه', 'جنيهات', 'جنيهين', 'ريال', 'ريالات', 'ريالين', 'دينار', 'دنانير', 'دينارين',
+    'درهم', 'دراهم', 'درهمين', 'دولار', 'دولارات', 'يورو', 'فلس', 'فلوس', 'قرش', 'قروش', 'هلله', 'هللات',
+    'نص', 'نصف', 'ونص', 'ونصف', 'ربع', 'وربع', 'و',
+    'كاش', 'الكاش', 'cash', 'من', 'في', 'علي', 'الي', 'ل', 'ب', 'حق', 'حساب', 'سعر', 'قيمه', 'مصاريف', 'مصروف'
   ];
 
   const descWords = description.split(/\s+/).filter(w => {

@@ -1,4 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  computeRoscaPotPerShare,
+  computeRoscaTotalPaid,
+  computeRoscaReceivedTotal,
+  computeRoscaNetBalance,
+  computeRoscaTotalNetBalance,
+  isRoscaPayoutTx,
+} from './financialEngine';
 
 export interface Jameya {
   id: string;
@@ -26,29 +34,21 @@ const LEGACY_JAMEYAS_KEY = '@masarif_jameyas';
  * Example: 100 KWD/share × 8 months = 800 KWD per payout turn.
  */
 export function getJameyaPotPerShare(j: Jameya): number {
-  const sharesCount = j.sharesCount || 1;
-  const singleShareAmount = j.singleShareAmount || ((j.monthlyAmount || 0) / sharesCount);
-  return singleShareAmount * (j.totalMonths || 0);
+  return computeRoscaPotPerShare(j);
 }
 
 /**
  * Total amount paid by the user so far (including installments settled via net payout deduction).
  */
 export function getJameyaTotalPaid(j: Jameya): number {
-  const paid = Math.min(j.paidMonthsCount || 0, j.totalMonths || 0);
-  return paid * (j.monthlyAmount || 0);
+  return computeRoscaTotalPaid(j);
 }
 
 /**
  * Gross value of payout turns already received by the user.
  */
 export function getJameyaReceivedTotal(j: Jameya): number {
-  const potPerShare = getJameyaPotPerShare(j);
-  const payoutMonths = j.payoutMonths && j.payoutMonths.length > 0 ? j.payoutMonths : [j.payoutMonth || 1];
-  const receivedCount = j.receivedPayoutMonths
-    ? j.receivedPayoutMonths.length
-    : (j.isPayoutReceived ? payoutMonths.length : 0);
-  return receivedCount * potPerShare;
+  return computeRoscaReceivedTotal(j);
 }
 
 /**
@@ -58,14 +58,14 @@ export function getJameyaReceivedTotal(j: Jameya): number {
  * - Negative (< 0): Net obligation/liability — you received payout early and owe remaining installments.
  */
 export function getJameyaNetBalance(j: Jameya): number {
-  return getJameyaTotalPaid(j) - getJameyaReceivedTotal(j);
+  return computeRoscaNetBalance(j);
 }
 
 /**
  * Sum of net ROSCA positions across a list of circles.
  */
 export function getJameyaTotalNetBalance(list: Jameya[]): number {
-  return list.reduce((sum, j) => sum + getJameyaNetBalance(j), 0);
+  return computeRoscaTotalNetBalance(list);
 }
 
 /**
@@ -74,10 +74,7 @@ export function getJameyaTotalNetBalance(list: Jameya[]): number {
  * so neither should distort operational income/expense or net-savings deltas.
  */
 export function isJameyaPayoutTransaction(tx: { id?: string; type?: string; description?: string; category?: string }): boolean {
-  if (!tx || tx.type !== 'income') return false;
-  if (typeof tx.id === 'string' && tx.id.startsWith('jam_payout_tx_')) return true;
-  if (typeof tx.description === 'string' && (tx.description.startsWith('قبض جمعية:') || tx.description.includes('ROSCA payout'))) return true;
-  return false;
+  return isRoscaPayoutTx(tx);
 }
 
 export async function getJameyas(): Promise<Jameya[]> {

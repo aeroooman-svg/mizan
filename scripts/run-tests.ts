@@ -4,6 +4,7 @@ import { runSmsParserTests } from '../__tests__/smsParser.test';
 import { runZakatTests } from '../__tests__/zakat.test';
 import { runAnalyticsTests } from '../__tests__/analytics.test';
 import { runNlpParserTests } from '../__tests__/nlpParser.test';
+import { runRoscaAndNetWorthTests } from '../__tests__/roscaAndNetWorth.test';
 
 console.log('--------------------------------------------------');
 console.log('🚀 Running MIZAN Automated Unit Testing Suite...');
@@ -19,6 +20,7 @@ const suites = [
   { name: 'Arabic Voice & NLP Parser', runner: runNlpParserTests },
   { name: 'Zakat Calculator', runner: runZakatTests },
   { name: 'MoM & YoY Analytics', runner: runAnalyticsTests },
+  { name: 'ROSCA, Net Worth & Cashflow', runner: runRoscaAndNetWorthTests },
 ];
 
 for (const suite of suites) {

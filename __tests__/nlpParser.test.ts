@@ -55,5 +55,15 @@ export function runNlpParserTests() {
   assert(res8.amount === 1.75, `Amount should be 1.75, got ${res8.amount}`);
   assert(res8.category === 'food', `Category should be food, got ${res8.category}`);
 
+  // Test 9: Number + currency + spoken fraction ("قهوة 3 دينار ونص")
+  const res9 = parseTransactionText('قهوة 3 دينار ونص', mockWallets);
+  assert(res9.amount === 3.5, `Amount for 'قهوة 3 دينار ونص' should be 3.5, got ${res9.amount}`);
+  assert(res9.category === 'food', `Category should be food, got ${res9.category}`);
+
+  // Test 10: Main unit + numeric fils ("سوبرماركت دينار و 250 فلس")
+  const res10 = parseTransactionText('سوبرماركت دينار و 250 فلس', mockWallets);
+  assert(res10.amount === 1.25, `Amount for 'سوبرماركت دينار و 250 فلس' should be 1.25, got ${res10.amount}`);
+  assert(res10.category === 'food', `Category should be food, got ${res10.category}`);
+
   console.log('✅ All Arabic Voice & Text NLP Unit Tests Passed!');
 }
