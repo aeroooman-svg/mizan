@@ -666,7 +666,7 @@ function getStyles(colors: any, theme: string) {
       borderTopRightRadius: 32,
       paddingHorizontal: 20,
       paddingTop: 20,
-      paddingBottom: Platform.OS === 'ios' ? 36 : 20,
+      paddingBottom: Platform.OS === 'ios' ? 40 : 52,
       maxHeight: '90%',
       borderTopWidth: 1,
       borderTopColor: 'rgba(255, 255, 255, 0.15)',

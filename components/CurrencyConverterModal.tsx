@@ -349,7 +349,7 @@ const getStyles = (colors: any, theme: string) =>
       borderTopLeftRadius: 28,
       borderTopRightRadius: 28,
       maxHeight: '90%',
-      paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+      paddingBottom: Platform.OS === 'ios' ? 40 : 52,
       borderTopWidth: 1,
       borderColor: 'rgba(255, 255, 255, 0.08)',
     },

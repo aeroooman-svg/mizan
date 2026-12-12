@@ -82,7 +82,10 @@ export default function WalletCardRender({
       parseFloat(cashBalanceFormatted.replace(/[^0-9.]/g, '')) > 0);
 
   return (
-    <View style={[styles.cardOuter, { height: height || '100%', borderRadius: 22 }]}>
+    <View
+      collapsable={false}
+      style={[styles.cardOuter, { width: '100%', height: height || '100%', borderRadius: 22 }]}
+    >
       {/* --- 1. BACKGROUND LAYER PER THEME --- */}
       {cardStyle === 'classic' && (
         <LinearGradient

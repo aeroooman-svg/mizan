@@ -12,6 +12,7 @@ import {
   TextInput,
 } from 'react-native';
 import { useTransactions } from '@/lib/TransactionContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeAmountInput } from '@/lib/arabicNumbers';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -60,6 +61,7 @@ export default function WalletCarousel({
   };
 
   const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isTablet = windowWidth >= 768;
   const isDesktop = windowWidth >= 1024;
   const cardWidth = isDesktop ? 380 : isTablet ? 340 : windowWidth - 48;
@@ -216,17 +218,19 @@ export default function WalletCarousel({
   }, [selectedWallet?.id, cardWidth, cardGap, wallets]);
 
   return (
-    <View style={styles.walletsSection}>
+    <View style={[styles.walletsSection, { direction: 'ltr' } as any]}>
       <ScrollView
         ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={{ direction: 'ltr' } as any}
         contentContainerStyle={styles.walletsScroll}
         snapToInterval={cardWidth + cardGap}
-        snapToAlignment="center"
+        snapToAlignment="start"
         decelerationRate="fast"
+        removeClippedSubviews={false}
         onMomentumScrollEnd={(event) => {
-          const offsetX = event.nativeEvent.contentOffset.x;
+          const offsetX = Math.max(0, event.nativeEvent.contentOffset.x);
           const index = Math.round(offsetX / (cardWidth + cardGap));
           if (wallets[index] && wallets[index].id !== selectedWallet?.id) {
             Haptics.selectionAsync();
@@ -423,14 +427,15 @@ export default function WalletCarousel({
               }}
               style={({ pressed }) => [
                 styles.wallet3DCard,
+                { marginRight: cardGap },
                 isSelected && styles.wallet3DCardSelected,
-                {
+                Platform.OS === 'ios' && {
                   shadowColor: wallet.color,
                   shadowOpacity: isSelected ? 0.5 : 0.25,
                   shadowRadius: isSelected ? 14 : 6,
                   shadowOffset: { width: 0, height: isSelected ? 6 : 3 },
                 },
-                pressed && { transform: [{ scale: 0.97 }] },
+                pressed && { opacity: 0.94 },
               ]}
             >
               <WalletCardRender
@@ -538,15 +543,21 @@ export default function WalletCarousel({
               backgroundColor: colors.surface,
               borderTopLeftRadius: 24,
               borderTopRightRadius: 24,
-              padding: 20,
-              paddingBottom: Platform.OS === 'ios' ? 40 : 24,
+              paddingTop: 20,
+              paddingHorizontal: 20,
+              paddingBottom: Math.max(insets.bottom, 20) + 16,
+              maxHeight: '88%',
               borderTopWidth: 1,
               borderTopColor: colors.border,
             }}
             onPress={(e) => e.stopPropagation()}
           >
             {actionWallet && (
-              <>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                bounces={false}
+                contentContainerStyle={{ paddingBottom: 8 }}
+              >
                 <View
                   style={{
                     flexDirection: 'row',
@@ -914,7 +925,7 @@ export default function WalletCarousel({
                     {loc('حذف المحفظة وكافة بياناتها', 'Delete Wallet & All Data', 'വാലറ്റും എല്ലാ വിവരങ്ങളും നീക്കം ചെയ്യുക')}
                   </Text>
                 </Pressable>
-              </>
+              </ScrollView>
             )}
           </Pressable>
         </Pressable>
@@ -1567,10 +1578,10 @@ export default function WalletCarousel({
               borderTopLeftRadius: 28,
               borderTopRightRadius: 28,
               padding: 22,
-              paddingBottom: Platform.OS === 'ios' ? 42 : 24,
+              paddingBottom: Math.max(insets.bottom, 20) + 16,
               borderTopWidth: 1,
               borderTopColor: colors.border,
-              maxHeight: '90%',
+              maxHeight: '88%',
             }}
             onPress={(e) => e.stopPropagation()}
           >
@@ -1947,23 +1958,21 @@ const getStyles = (colors: any, cardWidth: number, cardGap: number) =>
     },
     walletsScroll: {
       paddingHorizontal: 16,
-      gap: cardGap,
       paddingVertical: 6,
+      alignItems: 'center',
     },
     wallet3DCard: {
       width: cardWidth,
       height: 155,
       borderRadius: 22,
       overflow: 'hidden',
-      elevation: 6,
-      backgroundColor: 'transparent',
+      backgroundColor: '#0A0F1D',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.08)',
     },
     wallet3DCardSelected: {
       borderWidth: 2,
       borderColor: colors.text,
-      elevation: 12,
-      shadowColor: colors.primary,
-      shadowOpacity: 0.4,
     },
     cardGradient: {
       flex: 1,

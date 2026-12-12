@@ -338,7 +338,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     maxHeight: '85%',
-    paddingBottom: 28,
+    paddingBottom: 52,
   },
   header: {
     flexDirection: 'row',

@@ -525,7 +525,8 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    paddingBottom: 28,
+    maxHeight: '85%',
+    paddingBottom: 52,
     paddingTop: 8,
   },
   header: {
