@@ -28,6 +28,8 @@ import { getBudgetsForWallet, setCategoryBudget, removeCategoryBudget } from '@/
 import { getJameyas, Jameya, getJameyaTotalNetBalance, isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
 import { getDebts, Debt } from '@/lib/debtStorage';
 import { getGoals, SavingsGoal } from '@/lib/goalStorage';
+import { getFinancialPlan, FinancialPlan } from '@/lib/planStorage';
+import { router } from 'expo-router';
 import { getAllTags, Tag, parseTransactionTags } from '@/lib/tagStorage';
 import { getExchangeRates, convertAmount } from '@/lib/currencyApi';
 import { BarChartMonthly } from '@/components/stats/BarChartMonthly';
@@ -371,16 +373,21 @@ export default function StatsScreen() {
   const [jameyaList, setJameyaList] = useState<Jameya[]>([]);
   const [debtList, setDebtList] = useState<Debt[]>([]);
   const [goalList, setGoalList] = useState<SavingsGoal[]>([]);
+  const [walletPlan, setWalletPlan] = useState<FinancialPlan | null>(null);
   const [selectedChartPointIndex, setSelectedChartPointIndex] = useState<number | null>(null);
+  const [netWorthChartRange, setNetWorthChartRange] = useState<'1M' | '3M' | 'ALL'>('1M');
+  const netWorthChartScrollRef = React.useRef<ScrollView>(null);
 
   useEffect(() => {
     async function loadExtraAssets() {
       try {
-        const [jData, dData, gData] = await Promise.all([
+        const [jData, dData, gData, pData] = await Promise.all([
           getJameyas(),
           getDebts(),
           getGoals(),
+          getFinancialPlan(selectedWallet?.id),
         ]);
+        setWalletPlan(pData);
         if (selectedWallet) {
           setJameyaList(jData.filter(j => j.walletId === selectedWallet.id));
           setDebtList(dData.filter(d => d.walletId === selectedWallet.id));
@@ -608,6 +615,105 @@ export default function StatsScreen() {
   const realSparkline = useMemo(() => {
     return generateSparklinePath(realNetWorthPoints, 140, 38);
   }, [realNetWorthPoints]);
+
+  // Multi-range scrollable trajectory points for the Net Worth Breakdown modal (1M / 3M / ALL)
+  const modalTrajectoryPoints = useMemo(() => {
+    const shortMonthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const shortMonthsAr = ['ينا', 'فبر', 'مار', 'أبر', 'ماي', 'يون', 'يول', 'أغس', 'سبت', 'أكت', 'نوف', 'ديس'];
+    const mNames = language === 'ar' ? shortMonthsAr : shortMonthsEn;
+
+    if (netWorthChartRange === '1M') {
+      return realNetWorthPoints.map((pt, idx) => ({
+        day: pt.day,
+        label: `${pt.day} ${mNames[currentMonth]}`,
+        shortLabel: `${pt.day}`,
+        netWorth: pt.netWorth,
+        delta: idx > 0 ? pt.netWorth - realNetWorthPoints[idx - 1].netWorth : 0,
+      }));
+    }
+
+    // For 3M / ALL: build chronological daily snapshots anchored backwards from current net worth
+    const sourceTxns = netWorthScope === 'all' ? transactions : walletTransactions;
+    const anchorEnd = realNetWorthPoints.length > 0
+      ? realNetWorthPoints[realNetWorthPoints.length - 1].netWorth
+      : 0;
+
+    const cutoffMs = netWorthChartRange === '3M'
+      ? now.getTime() - 90 * 24 * 60 * 60 * 1000
+      : 0;
+
+    // Group net cash flow by YYYY-MM-DD
+    const dayFlowMap = new Map<string, { date: Date; flow: number }>();
+    const includedIds = new Set(includedWallets.map(w => w.id));
+
+    for (const t of sourceTxns) {
+      if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') continue;
+      const d = new Date(t.date);
+      if (isNaN(d.getTime())) continue;
+      if (d.getTime() > now.getTime()) continue;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+      let delta = 0;
+      if (netWorthScope === 'all') {
+        if (t.type === 'income' && includedIds.has(t.walletId)) {
+          const w = wallets.find(x => x.id === t.walletId);
+          delta = w && Object.keys(rates).length > 0 ? convertAmount(t.amount, w.currency, targetCurrency, rates) : t.amount;
+        } else if (t.type === 'expense' && includedIds.has(t.walletId)) {
+          const w = wallets.find(x => x.id === t.walletId);
+          delta = -(w && Object.keys(rates).length > 0 ? convertAmount(t.amount, w.currency, targetCurrency, rates) : t.amount);
+        }
+      } else {
+        if (t.type === 'income' || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id)) {
+          delta = t.amount;
+        } else if (t.type === 'expense' || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id)) {
+          delta = -t.amount;
+        }
+      }
+
+      if (!dayFlowMap.has(key)) {
+        dayFlowMap.set(key, { date: new Date(d.getFullYear(), d.getMonth(), d.getDate()), flow: 0 });
+      }
+      dayFlowMap.get(key)!.flow += delta;
+    }
+
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (!dayFlowMap.has(todayKey)) {
+      dayFlowMap.set(todayKey, { date: new Date(now.getFullYear(), now.getMonth(), now.getDate()), flow: 0 });
+    }
+
+    const allSortedKeys = Array.from(dayFlowMap.keys()).sort();
+    // Walk backwards from anchorEnd to compute exact netWorth on each active date
+    const computed: { key: string; date: Date; netWorth: number; flow: number }[] = [];
+    let running = anchorEnd;
+    for (let i = allSortedKeys.length - 1; i >= 0; i--) {
+      const k = allSortedKeys[i];
+      const entry = dayFlowMap.get(k)!;
+      computed.unshift({ key: k, date: entry.date, netWorth: running, flow: entry.flow });
+      running -= entry.flow;
+    }
+
+    const filtered = computed.filter(c => c.date.getTime() >= cutoffMs);
+    const finalList = filtered.length > 0 ? filtered : computed.slice(-1);
+
+    return finalList.map((item, idx) => ({
+      day: item.date.getDate(),
+      label: `${item.date.getDate()} ${mNames[item.date.getMonth()]} ${item.date.getFullYear()}`,
+      shortLabel: `${item.date.getDate()}/${item.date.getMonth() + 1}`,
+      netWorth: item.netWorth,
+      delta: idx > 0 ? item.netWorth - finalList[idx - 1].netWorth : item.flow,
+    }));
+  }, [netWorthChartRange, realNetWorthPoints, netWorthScope, transactions, walletTransactions, currentMonth, language, now, includedWallets, wallets, rates, targetCurrency, selectedWallet]);
+
+  // Auto-scroll Net Worth graph to latest day when modal opens or range changes
+  useEffect(() => {
+    if (netWorthModalVisible) {
+      setSelectedChartPointIndex(null);
+      const timer = setTimeout(() => {
+        netWorthChartScrollRef.current?.scrollToEnd({ animated: false });
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+  }, [netWorthModalVisible, netWorthChartRange, netWorthScope]);
 
   const dailyData = useMemo((): DailyData[] => {
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -1111,27 +1217,73 @@ export default function StatsScreen() {
                   </View>
                 </Pressable>
 
-                {/* Right Bottom Card: Savings Goal Progress */}
-                <View style={{ backgroundColor: theme === 'dark' ? 'rgba(15, 23, 42, 0.85)' : '#FFFFFF', borderRadius: 16, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 6 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 10, color: colors.textSecondary }}>
-                      {loc('معدل الادخار', 'Savings Goal', 'സമ്പാദ്യ നിരക്ക്')}
-                    </Text>
-                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11, color: '#10B981' }}>
-                      {scope === 'monthly' ? savingsRate : yearlyTotals.savingsRate}%
-                    </Text>
-                  </View>
+                {/* Right Bottom Card: Interactive Real Savings Goal Progress */}
+                {(() => {
+                  const totalGoalTarget = goalList.reduce((s, g) => s + (g.targetAmount || 0), 0);
+                  const latestNetWorth = realNetWorthPoints.length > 0 ? realNetWorthPoints[realNetWorthPoints.length - 1].netWorth : 0;
+                  let goalTitle = loc('معدل الادخار', 'Savings Rate', 'സമ്പാദ്യ നിരക്ക്');
+                  let goalPct = Math.max(0, scope === 'monthly' ? savingsRate : yearlyTotals.savingsRate);
+                  let targetRoute = '/savings-goals';
+                  let subHint = '';
 
-                  {/* Progress Bar */}
-                  <View style={{ height: 6, backgroundColor: colors.borderLight, borderRadius: 3, overflow: 'hidden' }}>
-                    <LinearGradient
-                      colors={['#10B981', '#06B6D4']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={{ width: `${Math.min(100, Math.max(5, scope === 'monthly' ? savingsRate : yearlyTotals.savingsRate))}%`, height: '100%', borderRadius: 3 }}
-                    />
-                  </View>
-                </View>
+                  if (totalGoalTarget > 0) {
+                    goalTitle = loc('أهداف الادخار', 'Savings Goals', 'സമ്പാദ്യ ലക്ഷ്യങ്ങൾ');
+                    goalPct = Math.min(100, Math.max(0, Math.round((totalSavedInGoals / totalGoalTarget) * 100)));
+                    targetRoute = '/savings-goals';
+                    subHint = `${formatCurrency(totalSavedInGoals)} / ${formatCurrency(totalGoalTarget)}`;
+                  } else if (walletPlan && walletPlan.savingsGoal > 0) {
+                    goalTitle = loc('هدف الخطة', 'Savings Goal', 'സമ്പാദ്യ ലക്ഷ്യം');
+                    goalPct = Math.min(100, Math.max(0, Math.round((Math.max(0, latestNetWorth) / walletPlan.savingsGoal) * 100)));
+                    targetRoute = '/(tabs)/financial-plan';
+                    subHint = `${formatCurrency(Math.max(0, latestNetWorth))} / ${formatCurrency(walletPlan.savingsGoal)}`;
+                  }
+
+                  return (
+                    <Pressable
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        router.push(targetRoute as any);
+                      }}
+                      style={({ pressed }) => ({
+                        backgroundColor: theme === 'dark' ? 'rgba(15, 23, 42, 0.85)' : '#FFFFFF',
+                        borderRadius: 16,
+                        padding: 10,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        gap: 5,
+                        opacity: pressed ? 0.82 : 1,
+                      })}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 10, color: colors.textSecondary }}>
+                          {goalTitle}
+                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                          <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11, color: '#10B981' }}>
+                            {goalPct}%
+                          </Text>
+                          <Ionicons name="chevron-forward" size={11} color={colors.textTertiary} />
+                        </View>
+                      </View>
+
+                      {/* Progress Bar */}
+                      <View style={{ height: 6, backgroundColor: colors.borderLight, borderRadius: 3, overflow: 'hidden' }}>
+                        <LinearGradient
+                          colors={['#10B981', '#06B6D4']}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 0 }}
+                          style={{ width: `${Math.min(100, Math.max(goalPct > 0 ? 5 : 0, goalPct))}%`, height: '100%', borderRadius: 3 }}
+                        />
+                      </View>
+
+                      {Boolean(subHint) && (
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 9, color: colors.textTertiary }} numberOfLines={1}>
+                          {subHint} {currencySymbol}
+                        </Text>
+                      )}
+                    </Pressable>
+                  );
+                })()}
               </View>
             </View>
           </LinearGradient>
@@ -1751,43 +1903,66 @@ export default function StatsScreen() {
                 </View>
               )}
 
-              {/* Full High-Resolution Dynamic Net Worth Chart */}
+              {/* Full High-Resolution Scrollable Dynamic Net Worth Chart */}
               <View style={{ backgroundColor: theme === 'dark' ? '#0B132B' : '#FFFFFF', borderRadius: 20, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12 }}>
-                <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 14, color: colors.text, textAlign: 'left' }}>
-                  {netWorthScope === 'all'
-                    ? loc('📈 مسار صافي الملاءة الكلي لجميع المحافظ هذا الشهر', '📈 Consolidated Solvency Trajectory', '📈 ഈ മാസത്തെ ആകെ ആസ്തി വളർച്ചാ നിരക്ക്')
-                    : loc('📈 منحنى المسار اليومي للملاءة هذا الشهر', '📈 Daily Net Worth Trajectory', '📈 ഈ മാസത്തെ പ്രതിദിന ആസ്തി രേഖ')}
-                </Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13.5, color: colors.text, textAlign: 'left' }}>
+                    {netWorthScope === 'all'
+                      ? loc('📈 مسار الملاءة الكلي', '📈 Consolidated Trajectory', '📈 ആകെ ആസ്തി رേഖ')
+                      : loc('📈 مسار صافي الثروة', '📈 Net Worth Trajectory', '📈 പ്രതിദിന ആസ്തി രേഖ')}
+                  </Text>
+
+                  {/* Time Range Pills: 1M / 3M / ALL */}
+                  <View style={{ flexDirection: 'row', backgroundColor: colors.surfaceAlt, borderRadius: 10, padding: 3, gap: 3, borderWidth: 1, borderColor: colors.border }}>
+                    {(['1M', '3M', 'ALL'] as const).map((rng) => {
+                      const active = netWorthChartRange === rng;
+                      const lbl = rng === '1M'
+                        ? loc('شهر', '1M', '1M')
+                        : rng === '3M'
+                        ? loc('3 شهور', '3M', '3M')
+                        : loc('الكل', 'ALL', 'ALL');
+                      return (
+                        <Pressable
+                          key={rng}
+                          onPress={() => {
+                            Haptics.selectionAsync();
+                            setNetWorthChartRange(rng);
+                          }}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                            borderRadius: 7,
+                            backgroundColor: active ? '#10B981' : 'transparent',
+                          }}
+                        >
+                          <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 10.5, color: active ? '#FFF' : colors.textSecondary }}>
+                            {lbl}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
 
                 {(() => {
-                  const yAxisW = 60;
-                  const totalW = SCREEN_WIDTH - 64;
-                  const chartW = totalW - yAxisW;
-                  const chartH = 160;
-                  const fullSpark = generateSparklinePath(realNetWorthPoints, chartW, chartH);
-                  const selectedPt = selectedChartPointIndex !== null ? realNetWorthPoints[selectedChartPointIndex] : null;
+                  const yAxisW = 62;
+                  const visibleW = Math.max(220, SCREEN_WIDTH - 64 - yAxisW);
+                  const totalPts = modalTrajectoryPoints.length;
+                  const pointSpacing = 44;
+                  const scrollableChartW = Math.max(visibleW, (Math.max(2, totalPts) - 1) * pointSpacing + 36);
+                  const chartH = 165;
+                  const fullSpark = generateSparklinePath(modalTrajectoryPoints, scrollableChartW - 24, chartH);
+                  const selectedPt = selectedChartPointIndex !== null ? modalTrajectoryPoints[selectedChartPointIndex] : null;
                   const selectedCoord = selectedChartPointIndex !== null && fullSpark.coords ? fullSpark.coords[selectedChartPointIndex] : null;
 
                   const maxValStr = `${formatCurrency(fullSpark.actualMax, language)}`;
                   const midValStr = `${formatCurrency((fullSpark.actualMax + fullSpark.actualMin) / 2, language)}`;
                   const minValStr = `${formatCurrency(fullSpark.actualMin, language)}`;
-
-                  // Calculate 4-5 clean milestone indices for X-axis
-                  const totalPts = realNetWorthPoints.length;
-                  const step = Math.max(1, Math.floor((totalPts - 1) / 4));
-                  const milestoneIndices = [0];
-                  for (let idx = step; idx < totalPts - 1; idx += step) {
-                    if (!milestoneIndices.includes(idx)) milestoneIndices.push(idx);
-                  }
-                  if (totalPts > 1 && !milestoneIndices.includes(totalPts - 1)) {
-                    milestoneIndices.push(totalPts - 1);
-                  }
-
                   const lastCoord = fullSpark.coords && fullSpark.coords.length > 0 ? fullSpark.coords[fullSpark.coords.length - 1] : null;
 
                   return (
                     <View style={{ gap: 10 }}>
-                      {/* Active Selected Point Floating Tooltip / Banner */}
+                      {/* Active Selected Point Floating Tooltip / Banner with Daily Delta */}
                       {selectedPt && selectedCoord ? (
                         <View style={{
                           backgroundColor: theme === 'dark' ? '#0F172A' : '#F8FAFC',
@@ -1799,109 +1974,124 @@ export default function StatsScreen() {
                           flexDirection: 'row',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          shadowColor: '#10B981',
-                          shadowOpacity: 0.15,
-                          shadowRadius: 8,
                         }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                             <Ionicons name="calendar-outline" size={16} color="#10B981" />
-                            <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: colors.text }}>
-                              {loc(`اليوم ${selectedPt.day}`, `Day ${selectedPt.day}`, `${selectedPt.day}-ാം തീയതി`)}
+                            <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: colors.text }}>
+                              {selectedPt.label}
                             </Text>
                           </View>
-                          <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 14, color: '#10B981' }}>
-                            {selectedPt.netWorth >= 0 ? '+' : ''}{formatCurrency(selectedPt.netWorth, language)} {currencySymbol}
-                          </Text>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13.5, color: '#10B981' }}>
+                              {selectedPt.netWorth >= 0 ? '+' : ''}{formatCurrency(selectedPt.netWorth, language)} {currencySymbol}
+                            </Text>
+                            {selectedPt.delta !== 0 && (
+                              <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 10, color: selectedPt.delta > 0 ? '#10B981' : '#EF4444' }}>
+                                {selectedPt.delta > 0 ? '▲ +' : '▼ '}{formatCurrency(selectedPt.delta, language)} {currencySymbol}
+                              </Text>
+                            )}
+                          </View>
                         </View>
                       ) : (
                         <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: colors.textTertiary, textAlign: 'center' }}>
-                          {loc('💡 اضغط على أي نقطة في الرسم البياني لعرض القيمة اليومية', '💡 Tap anywhere on the graph to inspect daily value', '💡 പ്രതിദിന മൂല്യം കാണാൻ ഗ്രാഫിൽ ടാപ്പ് ചെയ്യുക')}
+                          {loc('💡 اسحب يمين/يسار لاستعراض كامل المسار واضغط على أي نقطة للتفاصيل', '💡 Swipe left/right to pan & tap any point for details', '💡 ഗ്രാഫ് സ്വൈപ്പ് ചെയ്ത് ഏത് ദിവസവും ടാപ്പ് ചെയ്യുക')}
                         </Text>
                       )}
 
-                      <View style={{ height: chartH + 34, alignItems: 'center', justifyContent: 'center' }}>
-                        <Svg width={totalW} height={chartH + 34}>
-                          <Defs>
-                            <SvgGradient id="modalNetGrad" x1="0" y1="0" x2="0" y2="1">
-                              <Stop offset="0" stopColor="#10B981" stopOpacity="0.45" />
-                              <Stop offset="0.7" stopColor="#10B981" stopOpacity="0.08" />
-                              <Stop offset="1" stopColor="#10B981" stopOpacity="0.0" />
-                            </SvgGradient>
-                          </Defs>
-
-                          {/* Y-Axis Labels on Left side */}
-                          <SvgText x={yAxisW - 8} y={16} fontSize={9} fontFamily="Cairo_700Bold" fill={colors.textSecondary} textAnchor="end">
+                      {/* Fixed Y-Axis + Horizontally Scrollable Graph Canvas */}
+                      <View style={{ flexDirection: 'row', height: chartH + 34, direction: 'ltr' } as any}>
+                        {/* Pinned Left Y-Axis */}
+                        <View style={{ width: yAxisW, height: chartH + 34, justifyContent: 'space-between', paddingTop: 6, paddingBottom: 38, paddingRight: 6, borderRightWidth: 1, borderRightColor: colors.border }}>
+                          <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 9, color: colors.textSecondary, textAlign: 'right' }} numberOfLines={1}>
                             {maxValStr}
-                          </SvgText>
-                          <SvgText x={yAxisW - 8} y={chartH / 2 + 3} fontSize={9} fontFamily="Cairo_600SemiBold" fill={colors.textSecondary} textAnchor="end">
+                          </Text>
+                          <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 9, color: colors.textSecondary, textAlign: 'right' }} numberOfLines={1}>
                             {midValStr}
-                          </SvgText>
-                          <SvgText x={yAxisW - 8} y={chartH - 8} fontSize={9} fontFamily="Cairo_600SemiBold" fill={colors.textSecondary} textAnchor="end">
+                          </Text>
+                          <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 9, color: colors.textSecondary, textAlign: 'right' }} numberOfLines={1}>
                             {minValStr}
-                          </SvgText>
+                          </Text>
+                        </View>
 
-                          {/* Vertical Axis Separator Line */}
-                          <Path d={`M ${yAxisW},10 L ${yAxisW},${chartH}`} stroke={colors.border} strokeWidth={1} />
+                        {/* Scrollable Chart SVG */}
+                        <ScrollView
+                          ref={netWorthChartScrollRef}
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          bounces={false}
+                          style={{ flex: 1 }}
+                          contentContainerStyle={{ width: scrollableChartW }}
+                        >
+                          <Svg width={scrollableChartW} height={chartH + 34}>
+                            <Defs>
+                              <SvgGradient id="modalNetGrad" x1="0" y1="0" x2="0" y2="1">
+                                <Stop offset="0" stopColor="#10B981" stopOpacity="0.45" />
+                                <Stop offset="0.7" stopColor="#10B981" stopOpacity="0.08" />
+                                <Stop offset="1" stopColor="#10B981" stopOpacity="0.0" />
+                              </SvgGradient>
+                            </Defs>
 
-                          {/* Translated Main Chart Area */}
-                          <G transform={`translate(${yAxisW}, 0)`}>
-                            {/* Horizontal Dotted Grid lines */}
-                            <Path d={`M 0,14 L ${chartW},14`} stroke={colors.borderLight} strokeDasharray="3 3" opacity={0.7} />
-                            <Path d={`M 0,${chartH/2}`} stroke={colors.borderLight} strokeDasharray="3 3" opacity={0.7} />
-                            <Path d={`M 0,${chartH - 12}`} stroke={colors.borderLight} strokeDasharray="3 3" opacity={0.7} />
+                            <G transform="translate(12, 0)">
+                              {/* Horizontal Dotted Grid lines */}
+                              <Path d={`M 0,14 L ${scrollableChartW - 24},14`} stroke={colors.borderLight} strokeDasharray="3 3" opacity={0.7} />
+                              <Path d={`M 0,${chartH / 2} L ${scrollableChartW - 24},${chartH / 2}`} stroke={colors.borderLight} strokeDasharray="3 3" opacity={0.7} />
+                              <Path d={`M 0,${chartH - 12} L ${scrollableChartW - 24},${chartH - 12}`} stroke={colors.borderLight} strokeDasharray="3 3" opacity={0.7} />
 
-                            {/* Area Fill & Smooth Curve */}
-                            <Path d={fullSpark.areaD} fill="url(#modalNetGrad)" />
-                            <Path d={fullSpark.pathD} fill="none" stroke="#10B981" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+                              {/* Area Fill & Smooth Curve */}
+                              <Path d={fullSpark.areaD} fill="url(#modalNetGrad)" />
+                              <Path d={fullSpark.pathD} fill="none" stroke="#10B981" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
 
-                            {/* Latest Value Pulse Beacon at the end */}
-                            {lastCoord && selectedChartPointIndex === null && (
-                              <>
-                                <Circle cx={lastCoord.x} cy={lastCoord.y} r={8} fill="#10B981" opacity={0.25} />
-                                <Circle cx={lastCoord.x} cy={lastCoord.y} r={4.5} fill="#10B981" stroke="#FFFFFF" strokeWidth={2} />
-                              </>
-                            )}
+                              {/* Subtle Dots on each data point */}
+                              {fullSpark.coords && fullSpark.coords.map((c, idx) => (
+                                <Circle
+                                  key={`pt-${idx}`}
+                                  cx={c.x}
+                                  cy={c.y}
+                                  r={idx === selectedChartPointIndex ? 5.5 : 3}
+                                  fill={idx === selectedChartPointIndex ? '#10B981' : (theme === 'dark' ? '#0B132B' : '#FFFFFF')}
+                                  stroke="#10B981"
+                                  strokeWidth={idx === selectedChartPointIndex ? 2.5 : 1.8}
+                                />
+                              ))}
 
-                            {/* Active Selection Vertical Guideline and Highlight Beacon */}
-                            {selectedCoord && (
-                              <>
-                                <Path d={`M ${selectedCoord.x},10 L ${selectedCoord.x},${chartH}`} stroke="#10B981" strokeWidth={1.5} strokeDasharray="3 3" />
-                                <Circle cx={selectedCoord.x} cy={selectedCoord.y} r={10} fill="#10B981" opacity={0.2} />
-                                <Circle cx={selectedCoord.x} cy={selectedCoord.y} r={5.5} fill="#10B981" stroke="#FFFFFF" strokeWidth={2.5} />
-                              </>
-                            )}
+                              {/* Latest Value Pulse Beacon */}
+                              {lastCoord && selectedChartPointIndex === null && (
+                                <>
+                                  <Circle cx={lastCoord.x} cy={lastCoord.y} r={9} fill="#10B981" opacity={0.25} />
+                                  <Circle cx={lastCoord.x} cy={lastCoord.y} r={4.5} fill="#10B981" stroke="#FFFFFF" strokeWidth={2} />
+                                </>
+                              )}
 
-                            {/* X-Axis Milestone Day Labels */}
-                            {fullSpark.coords && milestoneIndices.map((idx) => {
-                              const c = fullSpark.coords[idx];
-                              if (!c) return null;
-                              const isFirst = idx === 0;
-                              const isLast = idx === totalPts - 1;
-                              const anchor = isFirst ? 'start' : isLast ? 'end' : 'middle';
-                              return (
+                              {/* Active Selection Vertical Guideline */}
+                              {selectedCoord && (
+                                <>
+                                  <Path d={`M ${selectedCoord.x},10 L ${selectedCoord.x},${chartH}`} stroke="#10B981" strokeWidth={1.5} strokeDasharray="3 3" />
+                                  <Circle cx={selectedCoord.x} cy={selectedCoord.y} r={10} fill="#10B981" opacity={0.2} />
+                                </>
+                              )}
+
+                              {/* Clean Non-Overlapping X-Axis Labels for EVERY point */}
+                              {fullSpark.coords && fullSpark.coords.map((c, idx) => (
                                 <SvgText
                                   key={`axis-${idx}`}
                                   x={c.x}
                                   y={chartH + 22}
                                   fontSize={9.5}
-                                  fontFamily="Cairo_600SemiBold"
-                                  fill={colors.textSecondary}
-                                  textAnchor={anchor}
+                                  fontFamily={idx === selectedChartPointIndex ? 'Cairo_700Bold' : 'Cairo_600SemiBold'}
+                                  fill={idx === selectedChartPointIndex ? '#10B981' : colors.textSecondary}
+                                  textAnchor="middle"
                                 >
-                                  {realNetWorthPoints[idx]?.day}
+                                  {modalTrajectoryPoints[idx]?.shortLabel}
                                 </SvgText>
-                              );
-                            })}
+                              ))}
 
-                            {/* Interactive Touch Areas */}
-                            {fullSpark.coords && fullSpark.coords.map((c, i) => {
-                              const touchWidth = Math.max(16, chartW / totalPts);
-                              return (
+                              {/* Generous Interactive Touch Targets */}
+                              {fullSpark.coords && fullSpark.coords.map((c, i) => (
                                 <Rect
                                   key={`touch-${i}`}
-                                  x={Math.max(0, c.x - touchWidth / 2)}
+                                  x={Math.max(0, c.x - pointSpacing / 2)}
                                   y={0}
-                                  width={touchWidth}
+                                  width={pointSpacing}
                                   height={chartH + 34}
                                   fill="transparent"
                                   onPress={() => {
@@ -1909,10 +2099,10 @@ export default function StatsScreen() {
                                     setSelectedChartPointIndex(i);
                                   }}
                                 />
-                              );
-                            })}
-                          </G>
-                        </Svg>
+                              ))}
+                            </G>
+                          </Svg>
+                        </ScrollView>
                       </View>
                     </View>
                   );
