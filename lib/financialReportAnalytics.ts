@@ -1,6 +1,41 @@
 import { Transaction, Wallet } from './storage';
 import { Language, getCategoryName, getCurrencyName } from './i18n';
-import { getCategoryById, formatCurrency } from './categories';
+import { Category, getCategoryById, formatCurrency } from './categories';
+import { isRoscaPayoutTx, isOperationalExpenseTx, isOperationalIncomeTx } from './financialEngine';
+
+export function resolveReportCategoryName(
+  catId: string,
+  language: Language,
+  customCategories: Category[] = []
+): string {
+  const isAr = language === 'ar';
+  if (!catId) return isAr ? 'أخرى' : 'Other';
+
+  const custom = customCategories.find((c) => c.id === catId);
+  if (custom) {
+    return isAr ? (custom.nameAr || custom.name) : custom.name;
+  }
+
+  const builtInOverrides: Record<string, { ar: string; en: string }> = {
+    other_income: { ar: 'دخل إضافي', en: 'Other Income' },
+    atm_withdrawal: { ar: 'سحب نقدي (ATM)', en: 'ATM Withdrawal' },
+    jameya_savings: { ar: 'ادخار جمعية', en: 'ROSCA Savings' },
+    debt_loan: { ar: 'ديون وسلفيات', en: 'Debts & Loans' },
+    transfer: { ar: 'تحويل مالي', en: 'Transfer' },
+    transfers_out: { ar: 'تحويل صادر', en: 'Outgoing Transfer' },
+    savings_goal: { ar: 'هدف ادخاري', en: 'Savings Goal' },
+    goal_deposit: { ar: 'إيداع حصالة', en: 'Savings Jar Deposit' },
+  };
+  if (builtInOverrides[catId]) {
+    return isAr ? builtInOverrides[catId].ar : builtInOverrides[catId].en;
+  }
+
+  const resolved = getCategoryName(catId, language);
+  if (resolved && !resolved.startsWith('custom_')) {
+    return resolved;
+  }
+  return isAr ? 'فئة مخصصة' : 'Custom Category';
+}
 
 export interface MonthAnalytics {
   yearMonth: string; // e.g. "2026-03"
@@ -50,11 +85,32 @@ export interface FinancialReportData {
   totalExpense: number;
   netSavings: number;
   savingsRate: number;
+  savingsRateLabel: string;
   totalTransactionsCount: number;
   incomeCount: number;
   expenseCount: number;
   avgMonthlyExpense: number;
   avgMonthlyIncome: number;
+  avgDailyExpense: number;
+  avgTransactionAmount: number;
+  activeDaysCount: number;
+  paymentMix: {
+    cardTotal: number;
+    cashTotal: number;
+    cardCount: number;
+    cashCount: number;
+    cardPct: number;
+    cashPct: number;
+  };
+  assetsFlow: {
+    roscaDeposits: number;
+    roscaPayouts: number;
+    roscaNet: number;
+    loansGiven: number;
+    loansCollected: number;
+    transfersOut: number;
+    transfersIn: number;
+  };
   highestSingleExpense: {
     amount: number;
     description: string;
@@ -93,7 +149,8 @@ export function computeFinancialReportData(
   allTransactions: Transaction[],
   targetWallet: Wallet,
   language: Language,
-  wallets: Wallet[] = []
+  wallets: Wallet[] = [],
+  customCategories: Category[] = []
 ): FinancialReportData {
   const isAr = language === 'ar';
   const isMl = language === 'ml' || language === 'hi';
@@ -113,13 +170,26 @@ export function computeFinancialReportData(
   // Sort descending by date
   const sortedTransactions = [...filtered].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  // Calculations for overall
+  // Calculations for overall operational performance + separate ROSCA/Loans/Payment Mix
   let totalIncome = 0;
   let totalExpense = 0;
   let incomeCount = 0;
   let expenseCount = 0;
   let highestSingleExpense: FinancialReportData['highestSingleExpense'] = null;
 
+  let cardTotal = 0;
+  let cashTotal = 0;
+  let cardCount = 0;
+  let cashCount = 0;
+
+  let roscaDeposits = 0;
+  let roscaPayouts = 0;
+  let loansGiven = 0;
+  let loansCollected = 0;
+  let transfersOut = 0;
+  let transfersIn = 0;
+
+  const activeDayKeys = new Set<string>();
   const categoryExpenseTotals = new Map<string, { amount: number; count: number }>();
 
   // Monthly grouping
@@ -139,6 +209,7 @@ export function computeFinancialReportData(
     const y = d.getFullYear();
     const m = d.getMonth();
     const ymKey = `${y}-${String(m + 1).padStart(2, '0')}`;
+    activeDayKeys.add(`${ymKey}-${String(d.getDate()).padStart(2, '0')}`);
 
     if (!monthMap.has(ymKey)) {
       monthMap.set(ymKey, {
@@ -154,14 +225,40 @@ export function computeFinancialReportData(
     const mData = monthMap.get(ymKey)!;
     mData.txCount++;
 
-    if (t.type === 'income') {
+    // Track non-operational ROSCA / Debt / ATM flows separately
+    if (t.type === 'expense' && t.category === 'jameya_savings') {
+      roscaDeposits += t.amount;
+      continue;
+    }
+    if (t.type === 'income' && isRoscaPayoutTx(t)) {
+      roscaPayouts += t.amount;
+      continue;
+    }
+    if (t.category === 'debt_loan') {
+      if (t.type === 'expense') loansGiven += t.amount;
+      else if (t.type === 'income') loansCollected += t.amount;
+      continue;
+    }
+    if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') {
+      continue;
+    }
+
+    if (isOperationalIncomeTx(t)) {
       totalIncome += t.amount;
       incomeCount++;
       mData.income += t.amount;
-    } else if (t.type === 'expense') {
+    } else if (isOperationalExpenseTx(t)) {
       totalExpense += t.amount;
       expenseCount++;
       mData.expense += t.amount;
+
+      if (t.paymentMethod === 'cash') {
+        cashTotal += t.amount;
+        cashCount++;
+      } else {
+        cardTotal += t.amount;
+        cardCount++;
+      }
 
       // Category breakdown
       const curCat = categoryExpenseTotals.get(t.category) || { amount: 0, count: 0 };
@@ -175,29 +272,45 @@ export function computeFinancialReportData(
 
       // Check highest expense
       if (!highestSingleExpense || t.amount > highestSingleExpense.amount) {
+        const resolvedCat = resolveReportCategoryName(t.category, language, customCategories);
         highestSingleExpense = {
           amount: t.amount,
-          description: t.description || getCategoryName(t.category, language),
+          description: t.description || resolvedCat,
           date: t.date,
-          categoryName: getCategoryName(t.category, language),
+          categoryName: resolvedCat,
         };
       }
     } else if (t.type === 'transfer') {
-      // Internal transfer handling
       if (t.toWalletId === targetWallet.id) {
+        transfersIn += t.amount;
         totalIncome += t.amount;
         incomeCount++;
         mData.income += t.amount;
       } else if (t.walletId === targetWallet.id) {
+        transfersOut += t.amount;
         totalExpense += t.amount;
         expenseCount++;
         mData.expense += t.amount;
+        if (t.paymentMethod === 'cash') {
+          cashTotal += t.amount;
+          cashCount++;
+        } else {
+          cardTotal += t.amount;
+          cardCount++;
+        }
       }
     }
   }
 
   const netSavings = totalIncome - totalExpense;
-  const savingsRate = totalIncome > 0 ? Math.round((netSavings / totalIncome) * 100) : (totalExpense > 0 ? -100 : 0);
+  const rawSavingsRate = totalIncome > 0 ? Math.round((netSavings / totalIncome) * 100) : (totalExpense > 0 ? -100 : 0);
+  const savingsRate = Math.max(-100, Math.min(100, rawSavingsRate));
+  const savingsRateLabel =
+    totalIncome <= 0 && totalExpense > 0
+      ? (isAr ? 'عجز' : 'Deficit')
+      : rawSavingsRate < -100
+      ? (isAr ? 'عجز' : 'Deficit')
+      : `${savingsRate}%`;
 
   // Process chronological months to calculate MoM expense changes
   const chronologicalKeys = Array.from(monthMap.keys()).sort();
@@ -207,7 +320,8 @@ export function computeFinancialReportData(
     const key = chronologicalKeys[i];
     const data = monthMap.get(key)!;
     const net = data.income - data.expense;
-    const sRate = data.income > 0 ? Math.round((net / data.income) * 100) : (data.expense > 0 ? -100 : 0);
+    const rawMonthRate = data.income > 0 ? Math.round((net / data.income) * 100) : (data.expense > 0 ? -100 : 0);
+    const sRate = Math.max(-100, Math.min(100, rawMonthRate));
 
     // Top category for this month
     let topCat: MonthAnalytics['topCategory'] = null;
@@ -217,7 +331,7 @@ export function computeFinancialReportData(
         maxCatAmt = amt;
         topCat = {
           id: catId,
-          name: getCategoryName(catId, language),
+          name: resolveReportCategoryName(catId, language, customCategories),
           amount: amt,
         };
       }
@@ -258,10 +372,10 @@ export function computeFinancialReportData(
   // Categories breakdown sorted descending
   const categories: CategoryExpenseAnalytics[] = Array.from(categoryExpenseTotals.entries())
     .map(([catId, item]) => {
-      const catObj = getCategoryById(catId);
+      const catObj = customCategories.find((c) => c.id === catId) || getCategoryById(catId);
       return {
         id: catId,
-        name: getCategoryName(catId, language),
+        name: resolveReportCategoryName(catId, language, customCategories),
         amount: item.amount,
         percentage: totalExpense > 0 ? Math.round((item.amount / totalExpense) * 1000) / 10 : 0,
         count: item.count,
@@ -409,6 +523,21 @@ export function computeFinancialReportData(
     };
   }) : undefined;
 
+  // Daily pace & payment mix metrics
+  let spanDays = Math.max(1, activeDayKeys.size);
+  if (sortedTransactions.length >= 2) {
+    const newestMs = new Date(sortedTransactions[0].date).getTime();
+    const oldestMs = new Date(sortedTransactions[sortedTransactions.length - 1].date).getTime();
+    if (!isNaN(newestMs) && !isNaN(oldestMs) && newestMs >= oldestMs) {
+      spanDays = Math.max(1, Math.round((newestMs - oldestMs) / (1000 * 60 * 60 * 24)) + 1);
+    }
+  }
+  const avgDailyExpense = Math.round((totalExpense / spanDays) * 1000) / 1000;
+  const avgTransactionAmount = expenseCount > 0 ? Math.round((totalExpense / expenseCount) * 1000) / 1000 : 0;
+  const totalPaidMix = cardTotal + cashTotal;
+  const cardPct = totalPaidMix > 0 ? Math.round((cardTotal / totalPaidMix) * 100) : 0;
+  const cashPct = totalPaidMix > 0 ? Math.max(0, 100 - cardPct) : 0;
+
   return {
     walletName: targetWallet.name || (isAr ? 'المحفظة الرئيسية' : 'Primary Wallet'),
     currency: targetWallet.currency || 'KWD',
@@ -416,11 +545,32 @@ export function computeFinancialReportData(
     totalExpense,
     netSavings,
     savingsRate,
+    savingsRateLabel,
     totalTransactionsCount: sortedTransactions.length,
     incomeCount,
     expenseCount,
     avgMonthlyExpense,
     avgMonthlyIncome,
+    avgDailyExpense,
+    avgTransactionAmount,
+    activeDaysCount: activeDayKeys.size,
+    paymentMix: {
+      cardTotal,
+      cashTotal,
+      cardCount,
+      cashCount,
+      cardPct,
+      cashPct,
+    },
+    assetsFlow: {
+      roscaDeposits,
+      roscaPayouts,
+      roscaNet: roscaDeposits - roscaPayouts,
+      loansGiven,
+      loansCollected,
+      transfersOut,
+      transfersIn,
+    },
     highestSingleExpense,
     months,
     categories,

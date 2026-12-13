@@ -24,7 +24,8 @@ import { useTheme } from '@/lib/ThemeContext';
 import { useSecurity } from '@/lib/SecurityContext';
 import { useTransactions } from '@/lib/TransactionContext';
 import { getLoggedInUser, performLogout, syncWithCloud } from '@/lib/syncService';
-import { exportTransactionsToPDF } from '@/lib/pdfExporter';
+import { exportExecutiveReportPDF, exportTransactionRegisterPDF } from '@/lib/pdfExporter';
+import { getCustomCategories } from '@/lib/customCategories';
 import { exportTransactionsToCSV } from '@/lib/csvExporter';
 import { createFullBackup, restoreFullBackup } from '@/lib/backupService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -79,7 +80,7 @@ export default function SettingsScreen() {
 
   const [user, setUser] = useState<{ username: string; id: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [exportingType, setExportingType] = useState<'pdf' | 'csv' | null>(null);
+  const [exportingType, setExportingType] = useState<'report' | 'register' | 'csv' | null>(null);
 
   // Custom PIN Modal States
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
@@ -342,17 +343,34 @@ export default function SettingsScreen() {
     }
   };
 
-  // Export handlers
-  const handleExportPDF = async () => {
+  // Export handlers (2 separate PDFs: Executive Report vs Transaction Register)
+  const handleExportExecutiveReport = async () => {
     const targetWallet = selectedWallet || wallets[0] || ({ id: 'default', name: loc('المحفظة', 'Wallet', 'വാലറ്റ്'), currency: 'KWD', icon: 'wallet', color: '#10B981', createdAt: new Date().toISOString() });
-    setExportingType('pdf');
+    setExportingType('report');
     safeHaptic.impact(Haptics.ImpactFeedbackStyle.Medium);
     try {
-      await exportTransactionsToPDF(transactions, targetWallet, language, wallets);
+      const customCats = await getCustomCategories().catch(() => []);
+      await exportExecutiveReportPDF(transactions, targetWallet, language, wallets, customCats);
       safeHaptic.notification(Haptics.NotificationFeedbackType.Success);
     } catch (e) {
       console.error(e);
-      Alert.alert(loc('خطأ', 'Error', 'പിശക്'), loc('فشل تصدير ملف PDF', 'Failed to export PDF', 'PDF എക്സ്പോർട്ട് പരാജയപ്പെട്ടു'));
+      Alert.alert(loc('خطأ', 'Error', 'പിശക്'), loc('فشل تصدير التقرير التحليلي PDF', 'Failed to export Executive Report PDF', 'PDF എക്സ്പോർട്ട് പരാജയപ്പെട്ടു'));
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  const handleExportTransactionRegister = async () => {
+    const targetWallet = selectedWallet || wallets[0] || ({ id: 'default', name: loc('المحفظة', 'Wallet', 'വാലറ്റ്'), currency: 'KWD', icon: 'wallet', color: '#10B981', createdAt: new Date().toISOString() });
+    setExportingType('register');
+    safeHaptic.impact(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      const customCats = await getCustomCategories().catch(() => []);
+      await exportTransactionRegisterPDF(transactions, targetWallet, language, wallets, customCats);
+      safeHaptic.notification(Haptics.NotificationFeedbackType.Success);
+    } catch (e) {
+      console.error(e);
+      Alert.alert(loc('خطأ', 'Error', 'പിശക്'), loc('فشل تصدير كشف المعاملات PDF', 'Failed to export Transaction Register PDF', 'PDF എക്സ്പോർട്ട് പരാജയപ്പെട്ടു'));
     } finally {
       setExportingType(null);
     }
@@ -806,21 +824,78 @@ export default function SettingsScreen() {
               <Text style={styles.sectionTitle}>{loc('تصدير وإدارة البيانات', 'Data & Export', 'ഡാറ്റയും എക്സ്പോർട്ടും')}</Text>
             </View>
 
-            <View style={styles.compactExportGrid}>
+            {/* Two Dedicated PDF Report & Share Buttons */}
+            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
               <Pressable
-                onPress={handleExportPDF}
+                onPress={handleExportExecutiveReport}
                 disabled={exportingType !== null}
-                style={({ pressed }) => [styles.compactExportBtn, { backgroundColor: colors.primary }, pressed && { opacity: 0.85 }]}
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    backgroundColor: colors.primary,
+                    borderRadius: 14,
+                    paddingVertical: 12,
+                    paddingHorizontal: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                  },
+                  pressed && { opacity: 0.85 },
+                ]}
               >
-                {exportingType === 'pdf' ? (
+                {exportingType === 'report' ? (
                   <ActivityIndicator size="small" color="#FFF" />
                 ) : (
                   <>
-                    <Ionicons name="document-text-outline" size={16} color="#FFF" />
-                    <Text style={styles.compactExportBtnText}>PDF</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Ionicons name="analytics-outline" size={17} color="#FFF" />
+                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#FFF' }}>
+                        {loc('التقرير التحليلي', 'Executive Report', 'റിപ്പോർട്ട്')}
+                      </Text>
+                    </View>
+                    <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.85)' }}>
+                      {loc('رسوم بيانية + مشاركة PDF', 'Charts + Share PDF', 'ചാർട്ടുകൾ + PDF')}
+                    </Text>
                   </>
                 )}
               </Pressable>
+
+              <Pressable
+                onPress={handleExportTransactionRegister}
+                disabled={exportingType !== null}
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    backgroundColor: '#3B82F6',
+                    borderRadius: 14,
+                    paddingVertical: 12,
+                    paddingHorizontal: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                  },
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                {exportingType === 'register' ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Ionicons name="receipt-outline" size={17} color="#FFF" />
+                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#FFF' }}>
+                        {loc('كشف المعاملات', 'Ledger Register', 'ഇടപാട് രേഖ')}
+                      </Text>
+                    </View>
+                    <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.85)' }}>
+                      {loc('سجل مفصل + مشاركة PDF', 'Full Statement + Share', 'പൂർണ്ണ പട്ടിക + PDF')}
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.compactExportGrid}>
 
               <Pressable
                 onPress={handleExportCSV}

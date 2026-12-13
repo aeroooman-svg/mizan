@@ -28,7 +28,8 @@ import ConfirmModal from '@/components/ConfirmModal';
 import SpendingHeatmapWidget from '@/components/SpendingHeatmapWidget';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { exportTransactionsToPDF } from '@/lib/pdfExporter';
+import { exportExecutiveReportPDF, exportTransactionRegisterPDF } from '@/lib/pdfExporter';
+import { getCustomCategories } from '@/lib/customCategories';
 import { exportTransactionsToCSV } from '@/lib/csvExporter';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -334,11 +335,25 @@ export default function TransactionsScreen() {
   };
 
   const handleExport = () => {
+    const targetWallet = selectedWallet || wallets[0] || ({ id: 'default', name: language === 'ar' ? 'المحفظة' : 'Wallet', currency: 'KWD', icon: 'wallet', color: '#10B981', createdAt: new Date().toISOString() } as any);
     Alert.alert(
-      language === 'ar' ? 'تصدير البيانات' : 'Export Data',
-      language === 'ar' ? 'اختر صيغة الملف المراد تصديره:' : 'Choose the export format:',
+      language === 'ar' ? 'تصدير ومشاركة التقرير' : 'Export & Share Report',
+      language === 'ar' ? 'اختر نوع التقرير المطلوب:' : 'Choose the report type:',
       [
-        { text: 'PDF Document', onPress: handleExportPDF },
+        {
+          text: language === 'ar' ? '📊 التقرير المالي التحليلي (PDF)' : '📊 Executive Financial Report (PDF)',
+          onPress: async () => {
+            const customCats = await getCustomCategories().catch(() => []);
+            await exportExecutiveReportPDF(filteredTransactions, targetWallet, language, wallets, customCats);
+          },
+        },
+        {
+          text: language === 'ar' ? '📑 كشف المعاملات التفصيلي (PDF)' : '📑 Transaction Register Statement (PDF)',
+          onPress: async () => {
+            const customCats = await getCustomCategories().catch(() => []);
+            await exportTransactionRegisterPDF(filteredTransactions, targetWallet, language, wallets, customCats);
+          },
+        },
         { text: 'CSV Spreadsheet', onPress: handleExportCSV },
         { text: language === 'ar' ? 'إلغاء' : 'Cancel', style: 'cancel' }
       ]
