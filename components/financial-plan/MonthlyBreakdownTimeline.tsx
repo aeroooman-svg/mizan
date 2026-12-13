@@ -1,11 +1,13 @@
-import React, { useMemo, useRef, useEffect } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import React, { useMemo, useRef, useEffect, useState } from 'react';
+import { View, Text, ScrollView, Pressable, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FinancialPlan } from '@/lib/planStorage';
 import { formatCurrency } from '@/lib/categories';
 import { isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
+import { resolveReportCategoryName } from '@/lib/financialReportAnalytics';
 
 interface MonthlyBreakdownTimelineProps {
   plan: FinancialPlan;
@@ -42,6 +44,8 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
   onOpenSingleMonthModal,
 }) => {
   const scrollRef = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
+  const [selectedDetailCard, setSelectedDetailCard] = useState<any | null>(null);
   const currentMonthNumber = Math.min(totalMonths, monthsElapsed + 1);
   const planProgressPct = Math.min(100, Math.max(0, Math.round((currentMonthNumber / totalMonths) * 100)));
   const maxDisplayMonths = Math.min(36, totalMonths);
@@ -61,28 +65,89 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
     return () => clearTimeout(timer);
   }, [clampedCurrentIndex, selectedWallet?.id, plan.id]);
 
-  // Pre-compute operational flow per YYYY-MM once (O(N)) for fast rendering
+  // Pre-compute operational flow + asset movements + top categories per YYYY-MM once (O(N))
   const monthlyFlowMap = useMemo(() => {
-    const map: Record<string, { hasTx: boolean; income: number; expense: number; net: number }> = {};
+    const map: Record<
+      string,
+      {
+        hasTx: boolean;
+        txCount: number;
+        pureIncome: number;
+        transfersIn: number;
+        income: number;
+        pureExpense: number;
+        transfersOut: number;
+        expense: number;
+        net: number;
+        roscaDeposits: number;
+        roscaPayouts: number;
+        loansGiven: number;
+        loansCollected: number;
+        atmWithdrawals: number;
+        catMap: Record<string, number>;
+      }
+    > = {};
 
     for (const tx of walletTransactions) {
       const d = new Date(tx.date);
       if (isNaN(d.getTime())) continue;
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       if (!map[key]) {
-        map[key] = { hasTx: true, income: 0, expense: 0, net: 0 };
+        map[key] = {
+          hasTx: true,
+          txCount: 0,
+          pureIncome: 0,
+          transfersIn: 0,
+          income: 0,
+          pureExpense: 0,
+          transfersOut: 0,
+          expense: 0,
+          net: 0,
+          roscaDeposits: 0,
+          roscaPayouts: 0,
+          loansGiven: 0,
+          loansCollected: 0,
+          atmWithdrawals: 0,
+          catMap: {},
+        };
       }
 
-      const isOpIncome =
-        (tx.type === 'income' && tx.category !== 'debt_loan' && !isJameyaPayoutTransaction(tx)) ||
-        (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal');
+      const bucket = map[key];
+      bucket.txCount++;
 
-      const isOpExpense =
-        (tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan' && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal') ||
-        (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal');
+      // Track non-operational asset/cash movements separately for transparency
+      if (tx.isAtmWithdrawal || tx.category === 'atm_withdrawal') {
+        bucket.atmWithdrawals += tx.amount;
+        continue;
+      }
+      if (tx.type === 'expense' && tx.category === 'jameya_savings') {
+        bucket.roscaDeposits += tx.amount;
+        continue;
+      }
+      if (tx.type === 'income' && isJameyaPayoutTransaction(tx)) {
+        bucket.roscaPayouts += tx.amount;
+        continue;
+      }
+      if (tx.category === 'debt_loan') {
+        if (tx.type === 'expense') bucket.loansGiven += tx.amount;
+        else if (tx.type === 'income') bucket.loansCollected += tx.amount;
+        continue;
+      }
 
-      if (isOpIncome) map[key].income += tx.amount;
-      if (isOpExpense) map[key].expense += tx.amount;
+      if (tx.type === 'income') {
+        bucket.pureIncome += tx.amount;
+        bucket.income += tx.amount;
+      } else if (tx.type === 'transfer' && selectedWallet && tx.toWalletId === selectedWallet.id) {
+        bucket.transfersIn += tx.amount;
+        bucket.income += tx.amount;
+      } else if (tx.type === 'expense') {
+        bucket.pureExpense += tx.amount;
+        bucket.expense += tx.amount;
+        bucket.catMap[tx.category] = (bucket.catMap[tx.category] || 0) + tx.amount;
+      } else if (tx.type === 'transfer' && selectedWallet && tx.walletId === selectedWallet.id) {
+        bucket.transfersOut += tx.amount;
+        bucket.expense += tx.amount;
+      }
     }
 
     Object.values(map).forEach((entry) => {
@@ -97,6 +162,8 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
     const anchorSavings = currentNetSavings !== undefined
       ? currentNetSavings
       : (selectedWallet?.initialBalance || 0);
+
+    const isArLang = loc('ar', 'en') === 'ar';
 
     const rawMonths = Array.from({ length: maxDisplayMonths }, (_, i) => {
       const monthDate = new Date(created);
@@ -114,7 +181,32 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
       const plannedExp = customOverride?.expense ?? plan.monthlyExpense;
       const plannedSaving = plannedInc - plannedExp;
 
-      const flow = monthlyFlowMap[monthKey] || { hasTx: false, income: 0, expense: 0, net: 0 };
+      const flow = monthlyFlowMap[monthKey] || {
+        hasTx: false,
+        txCount: 0,
+        pureIncome: 0,
+        transfersIn: 0,
+        income: 0,
+        pureExpense: 0,
+        transfersOut: 0,
+        expense: 0,
+        net: 0,
+        roscaDeposits: 0,
+        roscaPayouts: 0,
+        loansGiven: 0,
+        loansCollected: 0,
+        atmWithdrawals: 0,
+        catMap: {},
+      };
+
+      const topCategories = Object.entries(flow.catMap)
+        .map(([catId, amount]) => ({
+          id: catId,
+          name: resolveReportCategoryName(catId, isArLang ? 'ar' : 'en'),
+          amount,
+        }))
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 3);
 
       return {
         index: i,
@@ -129,9 +221,21 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
         plannedExp,
         plannedSaving,
         actualInc: flow.income,
+        actualPureInc: flow.pureIncome,
+        transfersIn: flow.transfersIn,
         actualExp: flow.expense,
+        actualPureExp: flow.pureExpense,
+        transfersOut: flow.transfersOut,
         actualNet: flow.net,
+        txCount: flow.txCount,
+        roscaDeposits: flow.roscaDeposits,
+        roscaPayouts: flow.roscaPayouts,
+        loansGiven: flow.loansGiven,
+        loansCollected: flow.loansCollected,
+        atmWithdrawals: flow.atmWithdrawals,
+        topCategories,
         hasActualData: flow.hasTx,
+        openingBalance: anchorSavings,
         cumulativeSavings: anchorSavings,
       };
     });
@@ -148,6 +252,13 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
       if (prevMonth) {
         rawMonths[i].cumulativeSavings = prevMonth.cumulativeSavings + rawMonths[i].plannedSaving;
       }
+    }
+
+    // Derive opening balance for each month cleanly
+    for (let i = 0; i < rawMonths.length; i++) {
+      const c = rawMonths[i];
+      const delta = c.isFuture ? c.plannedSaving : c.actualNet;
+      c.openingBalance = c.cumulativeSavings - delta;
     }
 
     return rawMonths;
@@ -579,9 +690,14 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
                     )}
                   </View>
 
-                  {/* 3. FOOTER: Cumulative Total Highlight */}
-                  <View
-                    style={{
+                  {/* 3. FOOTER: Interactive Cumulative Total Highlight (Tap for full breakdown) */}
+                  <Pressable
+                    onPress={(e: any) => {
+                      e?.stopPropagation?.();
+                      Haptics.selectionAsync();
+                      setSelectedDetailCard(card);
+                    }}
+                    style={({ pressed }) => ({
                       backgroundColor: isCurrent ? colors.primary + '22' : colors.surface,
                       paddingHorizontal: 12,
                       paddingVertical: 9,
@@ -591,30 +707,315 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
                       flexDirection: 'row',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                    }}
+                      opacity: pressed ? 0.78 : 1,
+                    })}
                   >
                     <View>
-                      <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 9.5, color: colors.textSecondary }}>
-                        {isFuture
-                          ? loc('التراكمي المتوقع', 'Projected Total', 'പ്രതീക്ഷിച്ച ആകെ')
-                          : loc('الرصيد التراكمي', 'Cumulative Total', 'ആകെ സഞ്ചിത തുക')}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 9.5, color: colors.textSecondary }}>
+                          {isFuture
+                            ? loc('التراكمي المتوقع', 'Projected Total', 'പ്രതീക്ഷിച്ച ആകെ')
+                            : loc('الرصيد التراكمي', 'Cumulative Total', 'ആകെ സഞ്ചിത തുക')}
+                        </Text>
+                        <Ionicons name="information-circle-outline" size={12} color={colors.primary} />
+                      </View>
                       <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 15, color: isCurrent ? colors.primary : colors.text }}>
                         {formatCurrency(cumulativeSavings)} <Text style={{ fontSize: 11 }}>{sym}</Text>
                       </Text>
                     </View>
-                    <Ionicons
-                      name={isCurrent ? 'trending-up' : isFuture ? 'rocket-outline' : 'wallet-outline'}
-                      size={20}
-                      color={isCurrent ? colors.primary : colors.textSecondary}
-                    />
-                  </View>
+                    <View style={{ alignItems: 'center', gap: 2 }}>
+                      <Ionicons
+                        name={isCurrent ? 'trending-up' : isFuture ? 'rocket-outline' : 'wallet-outline'}
+                        size={19}
+                        color={isCurrent ? colors.primary : colors.textSecondary}
+                      />
+                      <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 8.5, color: colors.primary }}>
+                        {loc('التفاصيل', 'Details', 'വിവരങ്ങൾ')}
+                      </Text>
+                    </View>
+                  </Pressable>
                 </View>
               </Pressable>
             );
           })}
         </ScrollView>
       </View>
+
+      {/* Interactive Cumulative Total Breakdown Bottom Sheet */}
+      <Modal
+        visible={Boolean(selectedDetailCard)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedDetailCard(null)}
+      >
+        <Pressable
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' }}
+          onPress={() => setSelectedDetailCard(null)}
+        >
+          <Pressable
+            style={{
+              backgroundColor: colors.surface,
+              borderTopLeftRadius: 26,
+              borderTopRightRadius: 26,
+              paddingTop: 18,
+              paddingHorizontal: 20,
+              paddingBottom: Math.max(insets.bottom, 20) + 16,
+              maxHeight: '88%',
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+            }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            {selectedDetailCard && (
+              <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={{ gap: 14, paddingBottom: 8 }}>
+                {/* Sheet Header */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: colors.primary + '18', alignItems: 'center', justifyContent: 'center' }}>
+                      <Ionicons name="calculator-outline" size={20} color={colors.primary} />
+                    </View>
+                    <View>
+                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 16, color: colors.text }}>
+                        {selectedDetailCard.monthName} {selectedDetailCard.year}
+                      </Text>
+                      <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: colors.textSecondary }}>
+                        {loc('تفصيل معادلة الرصيد التراكمي للشهر', 'Cumulative Total Breakdown', 'ആകെ സഞ്ചിത തുകയുടെ വിവരങ്ങൾ')}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable onPress={() => setSelectedDetailCard(null)} hitSlop={12}>
+                    <Ionicons name="close" size={22} color={colors.textSecondary} />
+                  </Pressable>
+                </View>
+
+                {/* 1. Step-by-Step Balance Bridge */}
+                <View style={{ backgroundColor: colors.surfaceAlt, borderRadius: 16, padding: 14, gap: 9, borderWidth: 1, borderColor: colors.border }}>
+                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: colors.text }}>
+                    {loc('🧮 كيف تم حساب الرصيد التراكمي؟', '🧮 How Cumulative Total is Calculated', '🧮 കണക്കുകൂട്ടൽ')}
+                  </Text>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary }}>
+                      {loc('رصيد بداية الشهر', 'Opening Balance', 'തുടക്ക ബാലൻസ്')}
+                    </Text>
+                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: colors.text }}>
+                      {formatCurrency(selectedDetailCard.openingBalance)} {sym}
+                    </Text>
+                  </View>
+
+                  {!selectedDetailCard.isFuture ? (
+                    <>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 12, color: '#10B981' }}>
+                          {loc('+ الدخل التشغيلي', '+ Operational Income', '+ വരുമാനം')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#10B981' }}>
+                          +{formatCurrency(selectedDetailCard.actualPureInc)} {sym}
+                        </Text>
+                      </View>
+
+                      {selectedDetailCard.transfersIn > 0 && (
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                          <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 12, color: '#10B981' }}>
+                            {loc('+ تحويلات واردة للمحفظة', '+ Incoming Transfers', '+ വന്ന കൈമാറ്റങ്ങൾ')}
+                          </Text>
+                          <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#10B981' }}>
+                            +{formatCurrency(selectedDetailCard.transfersIn)} {sym}
+                          </Text>
+                        </View>
+                      )}
+
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 12, color: '#EF4444' }}>
+                          {loc('− المصروفات التشغيلية', '− Operational Expenses', '− ചെലവുകൾ')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#EF4444' }}>
+                          -{formatCurrency(selectedDetailCard.actualPureExp)} {sym}
+                        </Text>
+                      </View>
+
+                      {selectedDetailCard.transfersOut > 0 && (
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                          <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 12, color: '#F59E0B' }}>
+                            {loc('− تحويلات صادرة من المحفظة', '− Outgoing Transfers', '− പോയ കൈമാറ്റങ്ങൾ')}
+                          </Text>
+                          <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#F59E0B' }}>
+                            -{formatCurrency(selectedDetailCard.transfersOut)} {sym}
+                          </Text>
+                        </View>
+                      )}
+
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 7, borderTopWidth: 1, borderTopColor: colors.border }}>
+                        <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary }}>
+                          {loc('= صافي حركة الشهر', '= Month Net Change', '= മാസത്തെ അറ്റം')} ({selectedDetailCard.txCount})
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: selectedDetailCard.actualNet >= 0 ? '#10B981' : '#EF4444' }}>
+                          {selectedDetailCard.actualNet >= 0 ? '+' : ''}{formatCurrency(selectedDetailCard.actualNet)} {sym}
+                        </Text>
+                      </View>
+                    </>
+                  ) : (
+                    <>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 12, color: '#10B981' }}>
+                          {loc('+ الدخل المخطط', '+ Planned Income', '+ പ്ലാൻ വരുമാനം')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#10B981' }}>
+                          +{formatCurrency(selectedDetailCard.plannedInc)} {sym}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 12, color: '#EF4444' }}>
+                          {loc('− المصروف المخطط', '− Planned Expense', '− പ്ലാൻ ചെലവ്')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#EF4444' }}>
+                          -{formatCurrency(selectedDetailCard.plannedExp)} {sym}
+                        </Text>
+                      </View>
+                    </>
+                  )}
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      backgroundColor: colors.primary + '1C',
+                      padding: 12,
+                      borderRadius: 12,
+                      marginTop: 4,
+                      borderWidth: 1,
+                      borderColor: colors.primary + '45',
+                    }}
+                  >
+                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: colors.text }}>
+                      {selectedDetailCard.isFuture
+                        ? loc('التراكمي المتوقع بنهاية الشهر', 'Projected Ending Total', 'പ്രതീക്ഷിച്ച ആകെ')
+                        : loc('الرصيد التراكمي بنهاية الشهر', 'Ending Cumulative Total', 'ആകെ സഞ്ചിത തുക')}
+                    </Text>
+                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 16, color: colors.primary }}>
+                      {formatCurrency(selectedDetailCard.cumulativeSavings)} {sym}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* 2. Non-Operational Asset Movements (ROSCA / Loans / ATM) if any */}
+                {(selectedDetailCard.roscaDeposits > 0 ||
+                  selectedDetailCard.roscaPayouts > 0 ||
+                  selectedDetailCard.loansGiven > 0 ||
+                  selectedDetailCard.loansCollected > 0 ||
+                  selectedDetailCard.atmWithdrawals > 0) && (
+                  <View style={{ backgroundColor: '#0D7C6612', borderRadius: 16, padding: 14, gap: 7, borderWidth: 1, borderColor: '#0D7C6635' }}>
+                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: '#10B981' }}>
+                      {loc('🤝 حركات أصول وجمعيات خلال الشهر (محايدة على صافي الثروة)', '🤝 Asset & ROSCA Movements (Net-Worth Neutral)', '🤝 ചിട്ടി & ആസ്തി നീക്കങ്ങൾ')}
+                    </Text>
+                    {selectedDetailCard.roscaDeposits > 0 && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11.5, color: colors.textSecondary }}>
+                          {loc('أقساط جمعية مدفوعة', 'ROSCA Installments Paid', 'ചിട്ടി അടവ്')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: colors.text }}>
+                          {formatCurrency(selectedDetailCard.roscaDeposits)} {sym}
+                        </Text>
+                      </View>
+                    )}
+                    {selectedDetailCard.roscaPayouts > 0 && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11.5, color: colors.textSecondary }}>
+                          {loc('قبض جمعية مستلم', 'ROSCA Payout Received', 'ചിട്ടി ലഭിച്ചത്')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: '#10B981' }}>
+                          {formatCurrency(selectedDetailCard.roscaPayouts)} {sym}
+                        </Text>
+                      </View>
+                    )}
+                    {selectedDetailCard.loansGiven > 0 && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11.5, color: colors.textSecondary }}>
+                          {loc('سلفيات / ديون مدفوعة', 'Loans Given / Debts Paid', 'നൽകിയ കടം')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: colors.text }}>
+                          {formatCurrency(selectedDetailCard.loansGiven)} {sym}
+                        </Text>
+                      </View>
+                    )}
+                    {selectedDetailCard.loansCollected > 0 && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11.5, color: colors.textSecondary }}>
+                          {loc('سلفيات مستردة', 'Loans Collected', 'തിരികെ ലഭിച്ചത്')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: '#10B981' }}>
+                          {formatCurrency(selectedDetailCard.loansCollected)} {sym}
+                        </Text>
+                      </View>
+                    )}
+                    {selectedDetailCard.atmWithdrawals > 0 && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11.5, color: colors.textSecondary }}>
+                          {loc('سحوبات ATM (نقل للكاش)', 'ATM Withdrawals (to Cash)', 'ATM പിൻവലിക്കൽ')}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: colors.text }}>
+                          {formatCurrency(selectedDetailCard.atmWithdrawals)} {sym}
+                        </Text>
+                      </View>
+                    )}
+                    <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 10.5, color: colors.textSecondary, marginTop: 2 }}>
+                      {loc(
+                        'هذه الحركات نقلت أموالاً بين المحفظة والأصول أو الكاش، فلا تُحسب كمصروف أو دخل تشغيلي ولا تغيّر صافي الثروة.',
+                        'These moved funds between your wallet, ROSCA equity, or pocket cash, so they stay neutral on net worth.',
+                        'ഇവ വാലറ്റും ആസ്തികളും തമ്മിലുള്ള മാറ്റങ്ങളായതിനാൽ അറ്റ സമ്പാദ്യത്തെ ബാധിക്കില്ല.'
+                      )}
+                    </Text>
+                  </View>
+                )}
+
+                {/* 3. Top 3 Spending Categories in this Month */}
+                {!selectedDetailCard.isFuture && selectedDetailCard.topCategories.length > 0 && (
+                  <View style={{ backgroundColor: colors.surfaceAlt, borderRadius: 16, padding: 14, gap: 8, borderWidth: 1, borderColor: colors.border }}>
+                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12, color: colors.text }}>
+                      {loc('🏷️ أكبر فئات الصرف في هذا الشهر', '🏷️ Top Spending Categories This Month', '🏷️ പ്രധാന ചെലവുകൾ')}
+                    </Text>
+                    {selectedDetailCard.topCategories.map((cat: any, idx: number) => (
+                      <View key={cat.id} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary }}>
+                          {idx + 1}. {cat.name}
+                        </Text>
+                        <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 12.5, color: '#EF4444' }}>
+                          -{formatCurrency(cat.amount)} {sym}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {/* Quick Button to Edit This Month's Target */}
+                <Pressable
+                  onPress={() => {
+                    const c = selectedDetailCard;
+                    setSelectedDetailCard(null);
+                    onOpenSingleMonthModal(c.monthKey, `${c.monthName} ${c.year}`, c.plannedInc, c.plannedExp);
+                  }}
+                  style={({ pressed }) => ({
+                    backgroundColor: colors.primary,
+                    paddingVertical: 12,
+                    borderRadius: 14,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexDirection: 'row',
+                    gap: 8,
+                    opacity: pressed ? 0.85 : 1,
+                  })}
+                >
+                  <Ionicons name="create-outline" size={16} color="#FFF" />
+                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: '#FFF' }}>
+                    {loc('تعديل خطة هذا الشهر', 'Customize This Month Plan', 'ഈ മാസത്തെ പ്ലാൻ മാറ്റുക')}
+                  </Text>
+                </Pressable>
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 };
