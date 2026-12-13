@@ -70,36 +70,111 @@ async function deliverPdfHtml(htmlContent: string, dialogTitle: string): Promise
 }
 
 /**
- * Floating Web Action Bar (Print/Save PDF + Share) — hidden automatically in @media print
+ * Floating Web Action Bar (Back to App + Share Real PDF File + Save/Print PDF)
+ * Hidden automatically in @media print and during html2pdf capture.
  */
-function buildWebActionBarHtml(title: string, shareSummary: string, isAr: boolean): string {
+function buildWebActionBarHtml(title: string, fileSlug: string, isAr: boolean): string {
   const safeTitle = escapeHtml(title);
-  const safeSummary = escapeHtml(shareSummary);
+  const safeFilename = `${fileSlug}-${new Date().toISOString().slice(0, 10)}.pdf`;
   return `
-    <div class="web-action-bar no-print">
-      <div class="web-bar-title">📄 ${safeTitle}</div>
+    <div class="web-action-bar no-print" id="mizan-action-bar">
+      <button class="web-btn web-btn-back" onclick="handleBackToApp()">
+        ${isAr ? '← رجوع' : '← Back'}
+      </button>
+      <div class="web-bar-title">${safeTitle}</div>
       <div class="web-bar-actions">
-        <button class="web-btn web-btn-share" onclick="handleWebShare()">
-          📤 ${isAr ? 'مشاركة التقرير' : 'Share Report'}
+        <button class="web-btn web-btn-share" id="sharePdfBtn" onclick="handleSharePdfFile()">
+          📤 ${isAr ? 'مشاركة PDF' : 'Share PDF'}
         </button>
         <button class="web-btn web-btn-print" onclick="window.print()">
-          🖨️ ${isAr ? 'حفظ / طباعة PDF' : 'Save / Print PDF'}
+          🖨️ ${isAr ? 'طباعة / حفظ' : 'Print / Save'}
         </button>
       </div>
     </div>
     <script>
-      async function handleWebShare() {
-        const shareData = {
-          title: ${JSON.stringify(title)},
-          text: ${JSON.stringify(shareSummary)},
-        };
-        if (navigator.share) {
-          try {
-            await navigator.share(shareData);
-            return;
-          } catch (e) {}
+      function handleBackToApp() {
+        try {
+          if (window.opener && !window.opener.closed) {
+            window.opener.focus();
+          }
+        } catch (e) {}
+        window.close();
+        setTimeout(function() {
+          if (window.history.length > 1) {
+            window.history.back();
+          } else {
+            window.location.href = '/';
+          }
+        }, 180);
+      }
+
+      function loadHtml2Pdf() {
+        return new Promise(function(resolve, reject) {
+          if (window.html2pdf) return resolve(window.html2pdf);
+          var s = document.createElement('script');
+          s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+          s.onload = function() { resolve(window.html2pdf); };
+          s.onerror = function() { reject(new Error('CDN load failed')); };
+          document.head.appendChild(s);
+        });
+      }
+
+      async function handleSharePdfFile() {
+        var btn = document.getElementById('sharePdfBtn');
+        var origText = btn ? btn.innerHTML : '';
+        var bar = document.getElementById('mizan-action-bar');
+        var content = document.getElementById('mizan-report-root');
+        if (!content) { window.print(); return; }
+
+        try {
+          if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '⏳ ${isAr ? 'جاري تجهيز PDF...' : 'Generating PDF...'}';
+          }
+          var html2pdf = await loadHtml2Pdf();
+          if (bar) bar.style.display = 'none';
+          document.body.classList.add('pdf-capture-mode');
+
+          var opt = {
+            margin: [8, 8, 8, 8],
+            filename: ${JSON.stringify(safeFilename)},
+            image: { type: 'jpeg', quality: 0.96 },
+            html2canvas: { scale: 2, useCORS: true, windowWidth: 860 },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+            pagebreak: { mode: ['css', 'legacy'] }
+          };
+
+          var pdfBlob = await html2pdf().set(opt).from(content).outputPdf('blob');
+          document.body.classList.remove('pdf-capture-mode');
+          if (bar) bar.style.display = 'flex';
+
+          var pdfFile = new File([pdfBlob], ${JSON.stringify(safeFilename)}, { type: 'application/pdf' });
+
+          if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({
+              files: [pdfFile],
+              title: ${JSON.stringify(title)},
+            });
+          } else {
+            var url = URL.createObjectURL(pdfBlob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = ${JSON.stringify(safeFilename)};
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 3000);
+          }
+        } catch (err) {
+          document.body.classList.remove('pdf-capture-mode');
+          if (bar) bar.style.display = 'flex';
+          window.print();
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origText;
+          }
         }
-        window.print();
       }
     </script>
   `;
@@ -322,26 +397,41 @@ const SHARED_BASE_CSS = `
     z-index: 999;
     background: #0F172A;
     color: #FFFFFF;
-    padding: 12px 24px;
+    padding: 10px 14px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+    flex-wrap: wrap;
   }
-  .web-bar-title { font-weight: 700; font-size: 14px; }
-  .web-bar-actions { display: flex; gap: 10px; }
+  .web-bar-title { font-weight: 700; font-size: 13px; flex: 1; min-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .web-bar-actions { display: flex; gap: 8px; flex-shrink: 0; }
   .web-btn {
     border: none;
     border-radius: 10px;
-    padding: 8px 16px;
+    padding: 8px 12px;
     font-family: inherit;
     font-weight: 700;
-    font-size: 13px;
+    font-size: 12px;
     cursor: pointer;
+    white-space: nowrap;
   }
+  .web-btn:disabled { opacity: 0.65; cursor: wait; }
+  .web-btn-back { background: #1E293B; color: #E2E8F0; border: 1px solid #334155; }
   .web-btn-print { background: #10B981; color: #FFFFFF; }
   .web-btn-share { background: #3B82F6; color: #FFFFFF; }
+  .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .donut-wrap { display: flex; align-items: center; gap: 22px; margin-bottom: 18px; }
+  .pdf-capture-mode .report-page,
+  .pdf-capture-mode .register-container { width: 800px !important; max-width: 800px !important; margin: 0 auto !important; box-shadow: none !important; }
+  .pdf-capture-mode .meta-grid,
+  .pdf-capture-mode .kpi-grid { grid-template-columns: repeat(4, 1fr) !important; }
+  .pdf-capture-mode .insights-grid,
+  .pdf-capture-mode .cat-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  .pdf-capture-mode .pace-grid,
+  .pdf-capture-mode .assets-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  .pdf-capture-mode .donut-wrap { flex-direction: row !important; }
   .report-page {
     max-width: 820px;
     margin: 20px auto;
@@ -475,6 +565,27 @@ const SHARED_BASE_CSS = `
     font-size: 10.5px;
     color: #94A3B8;
   }
+  @media screen and (max-width: 680px) {
+    body:not(.pdf-capture-mode) .report-page,
+    body:not(.pdf-capture-mode) .register-container {
+      margin: 10px;
+      padding: 16px 14px;
+      border-radius: 16px;
+    }
+    body:not(.pdf-capture-mode) .hero-header { padding: 16px; }
+    body:not(.pdf-capture-mode) .hero-top { flex-direction: column; gap: 10px; }
+    body:not(.pdf-capture-mode) .hero-title { font-size: 18px; }
+    body:not(.pdf-capture-mode) .meta-grid,
+    body:not(.pdf-capture-mode) .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    body:not(.pdf-capture-mode) .insights-grid,
+    body:not(.pdf-capture-mode) .pace-grid,
+    body:not(.pdf-capture-mode) .cat-grid,
+    body:not(.pdf-capture-mode) .assets-grid { grid-template-columns: 1fr; }
+    body:not(.pdf-capture-mode) .donut-wrap { flex-direction: column; align-items: stretch; }
+    body:not(.pdf-capture-mode) .donut-wrap svg { margin: 0 auto; }
+    body:not(.pdf-capture-mode) .data-table { min-width: 580px; }
+    body:not(.pdf-capture-mode) .web-bar-title { display: none; }
+  }
   @media print {
     body { background: #FFFFFF; }
     .no-print { display: none !important; }
@@ -602,7 +713,8 @@ export async function exportExecutiveReportPDF(
       <style>${SHARED_BASE_CSS}</style>
     </head>
     <body>
-      ${Platform.OS === 'web' ? buildWebActionBarHtml(reportTitle, shareSummary, isAr) : ''}
+      ${Platform.OS === 'web' ? buildWebActionBarHtml(reportTitle, 'Mizan-Executive-Report', isAr) : ''}
+      <div id="mizan-report-root">
 
       <!-- ================= PAGE 1: EXECUTIVE SUMMARY & BAR CHART ================= -->
       <div class="report-page">
@@ -732,6 +844,7 @@ export async function exportExecutiveReportPDF(
         <div class="section-box">
           <div class="section-title">🗓️ ${isAr ? 'جدول الأداء المالي شهر بشهر' : 'Month-by-Month Financial Performance'}</div>
           <div class="section-sub">${isAr ? 'مقارنة دقيقة للدخل والمصروف وصافي الفائض والاتجاه الشهري (MoM)' : 'Detailed comparison of monthly inflow, outflow, net surplus, and MoM trend'}</div>
+          <div class="table-scroll">
           <table class="data-table">
             <thead>
               <tr>
@@ -759,6 +872,7 @@ export async function exportExecutiveReportPDF(
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
 
         <div class="page-footer">
@@ -772,7 +886,7 @@ export async function exportExecutiveReportPDF(
         <div class="section-box">
           <div class="section-title">🍩 ${isAr ? 'توزيع المصروفات التشغيلية حسب الفئات' : 'Operational Spending Distribution'}</div>
           <div class="section-sub">${isAr ? 'أكبر فئات الصرف الفعلي (مفصولة عن الجمعيات والديون لدقة التحليل)' : 'Top operational spending categories (separated from ROSCA & loans for accuracy)'}</div>
-          <div style="display:flex;align-items:center;gap:22px;margin-bottom:18px;">
+          <div class="donut-wrap">
             ${donutSvg}
             <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
               ${donutLegendHtml}
@@ -816,6 +930,7 @@ export async function exportExecutiveReportPDF(
           <span>${isAr ? 'تم إصداره آلياً بواسطة نظام ميزان الذكي • سري وشخصي' : 'Generated automatically by MIZAN Smart Finance • Confidential'} • ${reportId}</span>
           <span>${isAr ? 'صفحة 4 من 4' : 'Page 4 of 4'}</span>
         </div>
+      </div>
       </div>
     </body>
     </html>
@@ -916,15 +1031,36 @@ export async function exportTransactionRegisterPDF(
           box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
           border: 1px solid #E2E8F0;
         }
-        @media print {
+        @media screen and (max-width: 680px) {
+    body:not(.pdf-capture-mode) .report-page,
+    body:not(.pdf-capture-mode) .register-container {
+      margin: 10px;
+      padding: 16px 14px;
+      border-radius: 16px;
+    }
+    body:not(.pdf-capture-mode) .hero-header { padding: 16px; }
+    body:not(.pdf-capture-mode) .hero-top { flex-direction: column; gap: 10px; }
+    body:not(.pdf-capture-mode) .hero-title { font-size: 18px; }
+    body:not(.pdf-capture-mode) .meta-grid,
+    body:not(.pdf-capture-mode) .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    body:not(.pdf-capture-mode) .insights-grid,
+    body:not(.pdf-capture-mode) .pace-grid,
+    body:not(.pdf-capture-mode) .cat-grid,
+    body:not(.pdf-capture-mode) .assets-grid { grid-template-columns: 1fr; }
+    body:not(.pdf-capture-mode) .donut-wrap { flex-direction: column; align-items: stretch; }
+    body:not(.pdf-capture-mode) .donut-wrap svg { margin: 0 auto; }
+    body:not(.pdf-capture-mode) .data-table { min-width: 580px; }
+    body:not(.pdf-capture-mode) .web-bar-title { display: none; }
+  }
+  @media print {
           .register-container { margin: 0; max-width: none; border: none; box-shadow: none; padding: 12px; }
         }
       </style>
     </head>
     <body>
-      ${Platform.OS === 'web' ? buildWebActionBarHtml(registerTitle, shareSummary, isAr) : ''}
+      ${Platform.OS === 'web' ? buildWebActionBarHtml(registerTitle, 'Mizan-Transaction-Register', isAr) : ''}
 
-      <div class="register-container">
+      <div class="register-container" id="mizan-report-root">
         <div class="hero-header" style="padding:20px 22px;margin-bottom:18px;">
           <div class="hero-top" style="margin-bottom:14px;">
             <div>
@@ -953,6 +1089,7 @@ export async function exportTransactionRegisterPDF(
           </div>
         </div>
 
+        <div class="table-scroll">
         <table class="data-table">
           <thead>
             <tr>
@@ -969,6 +1106,7 @@ export async function exportTransactionRegisterPDF(
             ${txRowsHtml || `<tr><td colspan="7" style="text-align:center;padding:24px;color:#94A3B8;">${isAr ? 'لا توجد معاملات' : 'No transactions recorded'}</td></tr>`}
           </tbody>
         </table>
+        </div>
 
         <div class="page-footer">
           <span>${isAr ? 'كشف معاملات ميزان • سري وشخصي' : 'MIZAN Transaction Statement • Confidential'} • ${reportId}</span>
