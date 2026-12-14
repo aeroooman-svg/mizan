@@ -263,11 +263,11 @@ function buildNetTrendChartSvg(data: FinancialReportData, isAr: boolean): string
   }
 
   const W = 680;
-  const H = 180;
+  const H = 152;
   const padL = 56;
   const padR = 24;
-  const padT = 22;
-  const padB = 34;
+  const padT = 18;
+  const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -424,7 +424,14 @@ const SHARED_BASE_CSS = `
   .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .donut-wrap { display: flex; align-items: center; gap: 22px; margin-bottom: 18px; }
   .pdf-capture-mode .report-page,
-  .pdf-capture-mode .register-container { width: 800px !important; max-width: 800px !important; margin: 0 auto !important; box-shadow: none !important; }
+  .pdf-capture-mode .register-container { width: 790px !important; max-width: 790px !important; margin: 0 auto !important; box-shadow: none !important; border: none !important; padding: 10px 14px !important; }
+  .pdf-capture-mode .section-box { padding: 12px 14px !important; margin-bottom: 12px !important; }
+  .pdf-capture-mode .section-sub { margin-bottom: 10px !important; }
+  .pdf-capture-mode .data-table th,
+  .pdf-capture-mode .data-table td { padding: 6px 6px !important; font-size: 11px !important; }
+  .pdf-capture-mode .page-footer { margin-top: 10px !important; padding-top: 8px !important; }
+  .pdf-capture-mode .cat-item { padding: 7px 10px !important; }
+  .pdf-capture-mode .donut-wrap { margin-bottom: 12px !important; }
   .pdf-capture-mode .meta-grid,
   .pdf-capture-mode .kpi-grid { grid-template-columns: repeat(4, 1fr) !important; }
   .pdf-capture-mode .insights-grid,
@@ -440,12 +447,10 @@ const SHARED_BASE_CSS = `
     padding: 28px 30px;
     box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
     border: 1px solid #E2E8F0;
-    page-break-after: always;
-    break-after: page;
   }
-  .report-page:last-of-type {
-    page-break-after: auto;
-    break-after: auto;
+  .report-page + .report-page {
+    page-break-before: always;
+    break-before: page;
   }
   .hero-header {
     background: linear-gradient(135deg, #062822 0%, #0D3B32 55%, #0F172A 100%);
@@ -587,6 +592,7 @@ const SHARED_BASE_CSS = `
     body:not(.pdf-capture-mode) .web-bar-title { display: none; }
   }
   @media print {
+    @page { size: A4; margin: 8mm; }
     body { background: #FFFFFF; }
     .no-print { display: none !important; }
     .report-page {
@@ -595,8 +601,14 @@ const SHARED_BASE_CSS = `
       border: none;
       box-shadow: none;
       border-radius: 0;
-      padding: 16px 18px;
+      padding: 8px 12px;
     }
+    .section-box { padding: 12px 14px; margin-bottom: 12px; }
+    .section-sub { margin-bottom: 10px; }
+    .data-table th, .data-table td { padding: 6px 6px; font-size: 11px; }
+    .page-footer { margin-top: 10px; padding-top: 8px; }
+    .cat-item { padding: 7px 10px; }
+    .donut-wrap { margin-bottom: 12px; }
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   }
 `;
