@@ -246,20 +246,28 @@ export default function StatsScreen() {
       });
 
       const income = txns
-        .filter(t => t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t))
+        .filter(t =>
+          (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+          (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+        )
         .reduce((s, t) => s + t.amount, 0);
 
       const expense = txns
         .filter(t => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
         .reduce((s, t) => s + t.amount, 0);
 
-      const savings = income - expense;
+      const transfersOut = txns
+        .filter(t => t.type === 'transfer' && (!selectedWallet || t.walletId === selectedWallet.id) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+        .reduce((s, t) => s + t.amount, 0);
+
+      const savings = income - expense - transfersOut;
 
       months.push({
         monthIndex: m,
         monthName: t.months[m],
         income,
         expense,
+        transfersOut,
         savings,
         txCount: txns.length,
       });
@@ -270,13 +278,18 @@ export default function StatsScreen() {
   const yearlyTotals = useMemo(() => {
     const totalIncome = yearlyMonthsData.reduce((s, m) => s + m.income, 0);
     const totalExpense = yearlyMonthsData.reduce((s, m) => s + m.expense, 0);
-    const totalSavings = totalIncome - totalExpense;
-    const savingsRate = totalIncome > 0 ? Math.round((totalSavings / totalIncome) * 100) : 0;
-    const maxVal = Math.max(...yearlyMonthsData.map(m => Math.max(m.income, m.expense)), 1);
+    const totalTransfersOut = yearlyMonthsData.reduce((s, m) => s + m.transfersOut, 0);
+    const totalOutflow = totalExpense + totalTransfersOut;
+    const totalSavings = totalIncome - totalOutflow;
+    const rawRate = totalIncome > 0 ? Math.round((totalSavings / totalIncome) * 100) : 0;
+    const savingsRate = Math.max(-100, Math.min(100, rawRate));
+    const maxVal = Math.max(...yearlyMonthsData.map(m => Math.max(m.income, m.expense + m.transfersOut)), 1);
 
     return {
       totalIncome,
       totalExpense,
+      totalTransfersOut,
+      totalOutflow,
       totalSavings,
       savingsRate,
       maxVal,
@@ -754,11 +767,17 @@ export default function StatsScreen() {
       .reduce((s, t) => s + t.amount, 0);
 
     const currentMonthIncome = monthlyTransactions
-      .filter(t => t.type === 'income' || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id))
+      .filter(t =>
+        (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+        (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      )
       .reduce((s, t) => s + t.amount, 0);
 
     const prevMonthIncome = prevMonthTxns
-      .filter(t => t.type === 'income' || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id))
+      .filter(t =>
+        (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+        (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      )
       .reduce((s, t) => s + t.amount, 0);
 
     let expenseChangePercent = 0;
@@ -883,35 +902,38 @@ export default function StatsScreen() {
 
   const prevYearIncome = useMemo(() => {
     return prevYearTransactions
-      .filter(t => t.type === 'income' || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id))
+      .filter(t =>
+        (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+        (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      )
       .reduce((s, t) => s + t.amount, 0);
   }, [prevYearTransactions, selectedWallet]);
 
   const financialInsights = useMemo((): YearlyFinancialInsights => {
-    const elapsedMonths = Math.max(1, currentYear === now.getFullYear() ? (now.getMonth() + 1) : 12);
-    const monthlyAvgExpense = Math.round(yearlyExpense / elapsedMonths);
-    const monthlyAvgIncome = Math.round(yearlyIncome / elapsedMonths);
-    const monthlyAvgSavings = Math.round((yearlyIncome - yearlyExpense) / elapsedMonths);
+    const activeMonthsWithData = yearlyMonthsData.filter(m => m.txCount > 0).length;
+    const elapsedMonths = Math.max(1, activeMonthsWithData);
+    const monthlyAvgExpense = Math.round((yearlyTotals.totalOutflow / elapsedMonths) * 100) / 100;
+    const monthlyAvgIncome = Math.round((yearlyTotals.totalIncome / elapsedMonths) * 100) / 100;
+    const monthlyAvgSavings = Math.round((yearlyTotals.totalSavings / elapsedMonths) * 100) / 100;
 
-    // Peak expense month
-    const validExpenseMonths = yearlyMonthsData.filter(m => m.expense > 0);
+    // Peak expense month (operational outflow = pure expenses + outgoing transfers)
+    const validExpenseMonths = yearlyMonthsData.filter(m => (m.expense + m.transfersOut) > 0);
     let peakExpenseMonth: { monthName: string; amount: number } | null = null;
     if (validExpenseMonths.length > 0) {
-      const sortedByExpense = [...validExpenseMonths].sort((a, b) => b.expense - a.expense);
+      const sortedByExpense = [...validExpenseMonths].sort((a, b) => (b.expense + b.transfersOut) - (a.expense + a.transfersOut));
       peakExpenseMonth = {
         monthName: sortedByExpense[0].monthName,
-        amount: sortedByExpense[0].expense,
+        amount: sortedByExpense[0].expense + sortedByExpense[0].transfersOut,
       };
     }
 
-    // Lowest expense month among elapsed
-    const elapsedMonthsData = yearlyMonthsData.slice(0, elapsedMonths).filter(m => m.expense > 0);
+    // Lowest expense month among active months
     let lowestExpenseMonth: { monthName: string; amount: number } | null = null;
-    if (elapsedMonthsData.length > 0) {
-      const sortedLowest = [...elapsedMonthsData].sort((a, b) => a.expense - b.expense);
+    if (validExpenseMonths.length > 0) {
+      const sortedLowest = [...validExpenseMonths].sort((a, b) => (a.expense + a.transfersOut) - (b.expense + b.transfersOut));
       lowestExpenseMonth = {
         monthName: sortedLowest[0].monthName,
-        amount: sortedLowest[0].expense,
+        amount: sortedLowest[0].expense + sortedLowest[0].transfersOut,
       };
     }
 
@@ -928,15 +950,15 @@ export default function StatsScreen() {
 
     let yoyExpenseChangePercent = 0;
     if (prevYearExpense > 0) {
-      yoyExpenseChangePercent = Math.round(((yearlyExpense - prevYearExpense) / prevYearExpense) * 100);
-    } else if (yearlyExpense > 0) {
+      yoyExpenseChangePercent = Math.round(((yearlyTotals.totalOutflow - prevYearExpense) / prevYearExpense) * 100);
+    } else if (yearlyTotals.totalOutflow > 0) {
       yoyExpenseChangePercent = 100;
     }
 
     let yoyIncomeChangePercent = 0;
     if (prevYearIncome > 0) {
-      yoyIncomeChangePercent = Math.round(((yearlyIncome - prevYearIncome) / prevYearIncome) * 100);
-    } else if (yearlyIncome > 0) {
+      yoyIncomeChangePercent = Math.round(((yearlyTotals.totalIncome - prevYearIncome) / prevYearIncome) * 100);
+    } else if (yearlyTotals.totalIncome > 0) {
       yoyIncomeChangePercent = 100;
     }
 
@@ -959,6 +981,7 @@ export default function StatsScreen() {
   }, [
     currentYear,
     now,
+    yearlyTotals,
     yearlyExpense,
     yearlyIncome,
     yearlyMonthsData,
@@ -1868,8 +1891,8 @@ export default function StatsScreen() {
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                     {includedWallets.map(w => {
                       const wTxns = transactions.filter(t => t.walletId === w.id || (t.type === 'transfer' && t.toWalletId === w.id));
-                      const inc = wTxns.filter(t => t.type === 'income' || (t.type === 'transfer' && t.toWalletId === w.id)).reduce((s, t) => s + t.amount, 0);
-                      const exp = wTxns.filter(t => t.type === 'expense' || (t.type === 'transfer' && t.walletId === w.id)).reduce((s, t) => s + t.amount, 0);
+                      const inc = wTxns.filter(t => t.type === 'income' || (t.type === 'transfer' && t.toWalletId === w.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')).reduce((s, t) => s + t.amount, 0);
+                      const exp = wTxns.filter(t => (t.type === 'expense' || (t.type === 'transfer' && t.walletId === w.id)) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal').reduce((s, t) => s + t.amount, 0);
                       const bal = (w.initialBalance || 0) + inc - exp;
                       return (
                         <View
@@ -2130,8 +2153,8 @@ export default function StatsScreen() {
                   </View>
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
-                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.income }}>
-                      {loc('إجمالي المقبوضات والدخل', 'Total All-Time Income', 'ആകെ വരുമാനം')}
+                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.income, flex: 1, paddingEnd: 8 }}>
+                      {loc('إجمالي التدفقات الداخلة (شامل الجمعيات والسلفيات)', 'Total Cash Inflows (Incl. ROSCA & Loans)', 'ആകെ വരവ് (ചിട്ടി & കടം ഉൾപ്പെടെ)')}
                     </Text>
                     <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: colors.income }}>
                       +{formatCurrency(activeAllTimeIncome)} {currencySymbol}
@@ -2139,8 +2162,8 @@ export default function StatsScreen() {
                   </View>
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
-                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.expense }}>
-                      {loc('إجمالي المدفوعات والمصاريف', 'Total All-Time Expense', 'ആകെ ചെലവുകൾ')}
+                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.expense, flex: 1, paddingEnd: 8 }}>
+                      {loc('إجمالي التدفقات الخارجة (شامل الجمعيات والتحويلات)', 'Total Cash Outflows (Incl. ROSCA & Transfers)', 'ആകെ ചെലവ് (ചിട്ടി & കൈമാറ്റം ഉൾപ്പെടെ)')}
                     </Text>
                     <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: colors.expense }}>
                       -{formatCurrency(activeAllTimeExpense)} {currencySymbol}

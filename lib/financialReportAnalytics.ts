@@ -83,6 +83,7 @@ export interface FinancialReportData {
   currency: string;
   totalIncome: number;
   totalExpense: number;
+  pureExpense: number;
   netSavings: number;
   savingsRate: number;
   savingsRateLabel: string;
@@ -369,7 +370,9 @@ export function computeFinancialReportData(
   const avgMonthlyExpense = Math.round((totalExpense / activeMonthsCount) * 100) / 100;
   const avgMonthlyIncome = Math.round((totalIncome / activeMonthsCount) * 100) / 100;
 
-  // Categories breakdown sorted descending
+  // Categories breakdown sorted descending (percentages relative to pure operational expenses so donut sums to 100%)
+  const pureExpense = Math.max(0, totalExpense - transfersOut);
+  const categorySumTotal = Array.from(categoryExpenseTotals.values()).reduce((s, item) => s + item.amount, 0);
   const categories: CategoryExpenseAnalytics[] = Array.from(categoryExpenseTotals.entries())
     .map(([catId, item]) => {
       const catObj = customCategories.find((c) => c.id === catId) || getCategoryById(catId);
@@ -377,7 +380,7 @@ export function computeFinancialReportData(
         id: catId,
         name: resolveReportCategoryName(catId, language, customCategories),
         amount: item.amount,
-        percentage: totalExpense > 0 ? Math.round((item.amount / totalExpense) * 1000) / 10 : 0,
+        percentage: categorySumTotal > 0 ? Math.round((item.amount / categorySumTotal) * 1000) / 10 : 0,
         count: item.count,
         color: catObj?.color || '#10B981',
       };
@@ -543,6 +546,7 @@ export function computeFinancialReportData(
     currency: targetWallet.currency || 'KWD',
     totalIncome,
     totalExpense,
+    pureExpense,
     netSavings,
     savingsRate,
     savingsRateLabel,

@@ -15,6 +15,7 @@ export interface YearlyMonthItem {
   monthName: string;
   income: number;
   expense: number;
+  transfersOut: number;
   savings: number;
   txCount: number;
 }
@@ -22,6 +23,8 @@ export interface YearlyMonthItem {
 export interface YearlyTotals {
   totalIncome: number;
   totalExpense: number;
+  totalTransfersOut: number;
+  totalOutflow: number;
   totalSavings: number;
   savingsRate: number;
   maxVal: number;
@@ -504,7 +507,7 @@ export const YearlyOverview: React.FC<YearlyOverviewProps> = ({
             </View>
             <Text style={[styles.realityMetricValue, { color: colors.expense }]}>
               {formatCurrency(financialInsights.monthlyAvgExpense)}{' '}
-              <Text style={{ fontSize: 10, fontFamily: 'Cairo_600SemiBold' }}>{currencySymbol}/شهر</Text>
+              <Text style={{ fontSize: 10, fontFamily: 'Cairo_600SemiBold' }}>{currencySymbol}{loc('/شهر', '/mo', '/മാസം')}</Text>
             </Text>
             <Text style={[styles.realityMetricNote, { color: colors.textTertiary }]}>
               {loc('معدل الاستهلاك الشهري', 'Monthly burn rate', 'പ്രതിമാസ ചെലവ് നിരക്ക്')}
@@ -521,7 +524,7 @@ export const YearlyOverview: React.FC<YearlyOverviewProps> = ({
             </View>
             <Text style={[styles.realityMetricValue, { color: colors.income }]}>
               {formatCurrency(financialInsights.monthlyAvgIncome)}{' '}
-              <Text style={{ fontSize: 10, fontFamily: 'Cairo_600SemiBold' }}>{currencySymbol}/شهر</Text>
+              <Text style={{ fontSize: 10, fontFamily: 'Cairo_600SemiBold' }}>{currencySymbol}{loc('/شهر', '/mo', '/മാസം')}</Text>
             </Text>
             <Text style={[styles.realityMetricNote, { color: colors.textTertiary }]}>
               {loc('التدفق المعتاد شهرياً', 'Monthly run rate', 'പ്രതിമാസ വരുമാന നിരക്ക്')}

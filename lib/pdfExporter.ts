@@ -755,7 +755,11 @@ export async function exportExecutiveReportPDF(
           <div class="kpi-card">
             <div class="kpi-label">${isAr ? 'المصروف التشغيلي' : 'Operational Outflow'}</div>
             <div class="kpi-val text-neg">-${formatCurrency(data.totalExpense, language)} ${escapeHtml(sym)}</div>
-            <div class="kpi-sub">${data.expenseCount} ${isAr ? 'عملية صرف' : 'outflows'}</div>
+            <div class="kpi-sub">${data.assetsFlow.transfersOut > 0
+              ? (isAr
+                  ? `مصاريف ${formatCurrency(data.pureExpense, language)} + تحويلات ${formatCurrency(data.assetsFlow.transfersOut, language)}`
+                  : `${formatCurrency(data.pureExpense, language)} expenses + ${formatCurrency(data.assetsFlow.transfersOut, language)} transfers`)
+              : `${data.expenseCount} ${isAr ? 'عملية صرف' : 'outflows'}`}</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">${isAr ? 'صافي الفائض / العجز' : 'Net Surplus / Deficit'}</div>
