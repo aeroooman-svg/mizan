@@ -29,18 +29,11 @@ import {
   deleteInstallmentPlan,
   payInstallmentMonth,
 } from '@/lib/installmentStorage';
-import {
-  Jameya,
-  getJameyas,
-  saveJameya,
-  deleteJameya,
-  payJameyaMonth,
-  receiveJameyaPayout,
-} from '@/lib/jameyaStorage';
+import { getJameyas } from '@/lib/jameyaStorage';
 import SmartFinanceCalculator from '@/components/installments/SmartFinanceCalculator';
 
 interface InstallmentsScreenProps {
-  initialTab?: 'installments' | 'jameya' | 'smart_calc';
+  initialTab?: 'installments' | 'smart_calc';
 }
 
 export default function InstallmentsScreen({ initialTab }: InstallmentsScreenProps) {
@@ -52,39 +45,31 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
   const { selectedWallet, wallets, addTransaction, totalIncome, refresh } = useTransactions();
   const params = useLocalSearchParams<{ tab?: string }>();
 
-  const [activeTab, setActiveTab] = useState<'installments' | 'jameya' | 'smart_calc'>(
-    initialTab || (params.tab === 'jameya' ? 'jameya' : params.tab === 'smart_calc' ? 'smart_calc' : 'installments')
+  const [activeTab, setActiveTab] = useState<'installments' | 'smart_calc'>(
+    initialTab || (params.tab === 'smart_calc' ? 'smart_calc' : 'installments')
   );
 
-  // Sync tab if param changes externally
+  // Sync tab if param changes externally (redirect legacy ?tab=jameya to dedicated /jameya screen)
   useEffect(() => {
-    if (params.tab === 'jameya' || params.tab === 'installments' || params.tab === 'smart_calc') {
-      setActiveTab(params.tab as any);
+    if (params.tab === 'jameya') {
+      router.replace('/jameya' as any);
+    } else if (params.tab === 'installments' || params.tab === 'smart_calc') {
+      setActiveTab(params.tab);
     }
   }, [params.tab]);
 
   // Data States
   const [plans, setPlans] = useState<InstallmentPlan[]>([]);
-  const [jameyas, setJameyas] = useState<Jameya[]>([]);
+  const [activeJameyasCount, setActiveJameyasCount] = useState(0);
 
   // Modal Visibility States
   const [quickAddMenuVisible, setQuickAddMenuVisible] = useState(false);
   const [installmentModalVisible, setInstallmentModalVisible] = useState(false);
-  const [jameyaModalVisible, setJameyaModalVisible] = useState(false);
 
   // Installments Custom Confirmation Modals State
   const [payingPlan, setPayingPlan] = useState<InstallmentPlan | null>(null);
   const [deletingPlan, setDeletingPlan] = useState<InstallmentPlan | null>(null);
   const [isSubmittingPay, setIsSubmittingPay] = useState(false);
-
-  // Jameya Custom Confirmation Modals State
-  const [editingJameya, setEditingJameya] = useState<Jameya | null>(null);
-  const [payingJameyaItem, setPayingJameyaItem] = useState<Jameya | null>(null);
-  const [jameyaPayoutTarget, setJameyaPayoutTarget] = useState<{ item: Jameya; month?: number } | null>(null);
-  const [deductCurrentInstallment, setDeductCurrentInstallment] = useState(false);
-  const [deletingJameyaItem, setDeletingJameyaItem] = useState<Jameya | null>(null);
-  const [isSubmittingJameya, setIsSubmittingJameya] = useState(false);
-  const [jameyaFormError, setJameyaFormError] = useState<string | null>(null);
 
   // Installment Form State
   const [calcMode, setCalcMode] = useState<'total_and_months' | 'monthly_and_months'>('total_and_months');
@@ -99,36 +84,11 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
   const [isTransfer, setIsTransfer] = useState(false);
   const [toWalletId, setToWalletId] = useState<string>('');
 
-  // Jameya Form State
-  const [jameyaName, setJameyaName] = useState('');
-  const [jameyaSingleShareAmount, setJameyaSingleShareAmount] = useState('');
-  const [jameyaSharesCount, setJameyaSharesCount] = useState('1');
-  const [jameyaPaidMonthsInput, setJameyaPaidMonthsInput] = useState('0');
-  const [jameyaTotalMonths, setJameyaTotalMonths] = useState('8');
-  const [jameyaStartMonth, setJameyaStartMonth] = useState(new Date().toISOString().substring(0, 7));
-  const [jameyaWalletId, setJameyaWalletId] = useState(selectedWallet?.id || wallets[0]?.id || '');
-  const [jameyaPayoutMonthsInputs, setJameyaPayoutMonthsInputs] = useState<string[]>(['1']);
-
   useEffect(() => {
     if (selectedWallet && !sourceWalletId) {
       setSourceWalletId(selectedWallet.id);
     }
-    if (selectedWallet && !jameyaWalletId) {
-      setJameyaWalletId(selectedWallet.id);
-    }
   }, [selectedWallet]);
-
-  // Adjust Jameya payout months inputs array when shares count changes
-  useEffect(() => {
-    const count = Math.max(1, Math.floor(parseFloat(jameyaSharesCount) || 1));
-    setJameyaPayoutMonthsInputs(prev => {
-      const next = [...prev];
-      while (next.length < count) {
-        next.push((next.length + 1).toString());
-      }
-      return next.slice(0, count);
-    });
-  }, [jameyaSharesCount]);
 
   // Data Loading
   const loadData = useCallback(async () => {
@@ -137,7 +97,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
       getJameyas(),
     ]);
     setPlans(instData);
-    setJameyas(jamData);
+    setActiveJameyasCount(jamData.filter(j => j.paidMonthsCount < j.totalMonths).length);
   }, []);
 
   useFocusEffect(
@@ -189,20 +149,6 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
     return target.toLocaleDateString(isAr ? 'ar-EG' : 'en-US', { month: 'long', year: 'numeric' });
   }, [maxMonthsLeft, isAr]);
 
-  // --- Computed Metrics for Jameya ---
-  const activeJameyas = useMemo(() => jameyas.filter(j => j.paidMonthsCount < j.totalMonths), [jameyas]);
-  const completedJameyas = useMemo(() => jameyas.filter(j => j.paidMonthsCount >= j.totalMonths), [jameyas]);
-
-  const totalJameyaMonthlyCommitment = useMemo(
-    () => activeJameyas.reduce((sum, j) => sum + j.monthlyAmount, 0),
-    [activeJameyas]
-  );
-
-  const totalJameyaExpectedPayout = useMemo(
-    () => jameyas.filter(j => !j.isPayoutReceived).reduce((sum, j) => sum + (j.monthlyAmount * j.totalMonths), 0),
-    [jameyas]
-  );
-
   // Live Calculator Preview inside Add Installment Modal
   const calculatedValues = useMemo(() => {
     const monthsNum = parseInt(totalMonths, 10) || 1;
@@ -217,14 +163,6 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
     }
   }, [calcMode, totalAmountInput, monthlyAmountInput, totalMonths]);
 
-  // Live Calculated Pot Preview inside Jameya Modal
-  const computedSingleShareVal = parseFloat(jameyaSingleShareAmount) || 0;
-  const computedSharesCountVal = parseFloat(jameyaSharesCount) || 1;
-  const computedTotalMonthsVal = parseInt(jameyaTotalMonths, 10) || 1;
-  const computedMonthlyTotalPay = computedSingleShareVal * computedSharesCountVal;
-  const computedPotPerShare = computedSingleShareVal * computedTotalMonthsVal;
-  const computedTotalJameyaPayout = computedPotPerShare * computedSharesCountVal;
-
   // Handlers
   const handleBack = () => {
     Haptics.selectionAsync();
@@ -237,54 +175,12 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
 
   const handleOpenAdd = () => {
     Haptics.selectionAsync();
-    if (activeTab === 'installments') {
-      setTitle('');
-      setTotalAmountInput('');
-      setMonthlyAmountInput('');
-      setTotalMonths('6');
-      setDueDay('5');
-      setInstallmentModalVisible(true);
-    } else {
-      handleOpenAddJameya();
-    }
-  };
-
-  const handleOpenAddJameya = () => {
-    Haptics.selectionAsync();
-    setEditingJameya(null);
-    setJameyaFormError(null);
-    setJameyaName('');
-    setJameyaSingleShareAmount('');
-    setJameyaSharesCount('1');
-    setJameyaTotalMonths('8');
-    setJameyaPaidMonthsInput('0');
-    setJameyaPayoutMonthsInputs(['1']);
-    setJameyaStartMonth(new Date().toISOString().substring(0, 7));
-    setJameyaWalletId(selectedWallet?.id || wallets[0]?.id || '');
-    setJameyaModalVisible(true);
-  };
-
-  const handleOpenEditJameya = (item: Jameya) => {
-    Haptics.selectionAsync();
-    setEditingJameya(item);
-    setJameyaFormError(null);
-    setJameyaName(item.name);
-
-    const count = item.sharesCount || 1;
-    const shareVal = item.singleShareAmount || (item.monthlyAmount / count);
-    setJameyaSingleShareAmount(shareVal.toString());
-    setJameyaSharesCount(count.toString());
-    setJameyaTotalMonths(item.totalMonths.toString());
-    setJameyaPaidMonthsInput((item.paidMonthsCount || 0).toString());
-
-    const pm = item.payoutMonths && item.payoutMonths.length > 0
-      ? item.payoutMonths.map(n => n.toString())
-      : [(item.payoutMonth || 1).toString()];
-    setJameyaPayoutMonthsInputs(pm);
-
-    setJameyaStartMonth(item.startMonth);
-    setJameyaWalletId(item.walletId);
-    setJameyaModalVisible(true);
+    setTitle('');
+    setTotalAmountInput('');
+    setMonthlyAmountInput('');
+    setTotalMonths('6');
+    setDueDay('5');
+    setInstallmentModalVisible(true);
   };
 
   const handleAddInstallmentPlan = async () => {
@@ -328,85 +224,6 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
-  const handleSaveJameya = async () => {
-    setJameyaFormError(null);
-    if (!jameyaName.trim()) {
-      const err = isAr ? 'يرجى إدخال اسم الجمعية' : 'Please enter association name';
-      setJameyaFormError(err);
-      if (Platform.OS !== 'web') Alert.alert(isAr ? 'تنبيه' : 'Notice', err);
-      return;
-    }
-    if (computedSingleShareVal <= 0) {
-      const err = isAr ? 'يرجى إدخال قيمة صحيحة لـ مبلغ الاسم/السهم الواحد' : 'Please enter a valid share amount';
-      setJameyaFormError(err);
-      if (Platform.OS !== 'web') Alert.alert(isAr ? 'تنبيه' : 'Notice', err);
-      return;
-    }
-    if (computedSharesCountVal <= 0) {
-      const err = isAr ? 'يرجى إدخال عدد أسهم/أسماء صحيح' : 'Please enter a valid shares count';
-      setJameyaFormError(err);
-      if (Platform.OS !== 'web') Alert.alert(isAr ? 'تنبيه' : 'Notice', err);
-      return;
-    }
-    if (computedTotalMonthsVal <= 0) {
-      const err = isAr ? 'يرجى إدخال عدد أشهر صحيح' : 'Please enter valid total months';
-      setJameyaFormError(err);
-      if (Platform.OS !== 'web') Alert.alert(isAr ? 'تنبيه' : 'Notice', err);
-      return;
-    }
-
-    const parsedPayoutMonths: number[] = [];
-    for (let i = 0; i < jameyaPayoutMonthsInputs.length; i++) {
-      const val = parseInt(jameyaPayoutMonthsInputs[i], 10);
-      if (isNaN(val) || val < 1 || val > computedTotalMonthsVal) {
-        const err = isAr
-          ? `شهر القبض رقم (${i + 1}) يجب أن يكون برقم بين 1 و ${computedTotalMonthsVal}`
-          : `Payout month #${i + 1} must be between 1 and ${computedTotalMonthsVal}`;
-        setJameyaFormError(err);
-        if (Platform.OS !== 'web') Alert.alert(isAr ? 'خطأ في شهر القبض' : 'Payout Month Error', err);
-        return;
-      }
-      parsedPayoutMonths.push(val);
-    }
-
-    const targetWalletId = jameyaWalletId || selectedWallet?.id || (wallets[0]?.id || '');
-    if (!targetWalletId) {
-      const err = isAr ? 'يرجى اختيار محفظة مرتبطة' : 'Please select a wallet';
-      setJameyaFormError(err);
-      if (Platform.OS !== 'web') Alert.alert(isAr ? 'تنبيه' : 'Notice', err);
-      return;
-    }
-
-    const parsedPaidMonths = Math.max(0, Math.min(computedTotalMonthsVal, parseInt(jameyaPaidMonthsInput, 10) || 0));
-
-    try {
-      await saveJameya({
-        id: editingJameya?.id,
-        name: jameyaName.trim(),
-        singleShareAmount: computedSingleShareVal,
-        sharesCount: computedSharesCountVal,
-        monthlyAmount: computedMonthlyTotalPay,
-        totalMonths: computedTotalMonthsVal,
-        payoutMonth: parsedPayoutMonths[0] || 1,
-        payoutMonths: parsedPayoutMonths,
-        receivedPayoutMonths: editingJameya ? editingJameya.receivedPayoutMonths : [],
-        startMonth: jameyaStartMonth || new Date().toISOString().substring(0, 7),
-        paidMonthsCount: parsedPaidMonths,
-        isPayoutReceived: editingJameya ? editingJameya.isPayoutReceived : false,
-        walletId: targetWalletId,
-      });
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setJameyaFormError(null);
-      setJameyaModalVisible(false);
-      await loadData();
-    } catch (e) {
-      const err = isAr ? 'فشل حفظ الجمعية' : 'Failed to save association';
-      setJameyaFormError(err);
-      if (Platform.OS !== 'web') Alert.alert(isAr ? 'خطأ' : 'Error', err);
-    }
-  };
-
   const handleConfirmPayInstallment = async () => {
     if (!payingPlan || isSubmittingPay) return;
     setIsSubmittingPay(true);
@@ -432,62 +249,6 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
     await deleteInstallmentPlan(deletingPlan.id);
     await loadData();
     setDeletingPlan(null);
-  };
-
-  const handleConfirmPayJameyaMonth = async () => {
-    if (!payingJameyaItem || isSubmittingJameya) return;
-    setIsSubmittingJameya(true);
-    try {
-      const res = await payJameyaMonth(payingJameyaItem.id, addTransaction);
-      if (res.success) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setPayingJameyaItem(null);
-        await loadData();
-      } else {
-        Alert.alert(isAr ? 'ملاحظة' : 'Notice', isAr ? 'تم سداد جميع أقساط هذه الجمعية بالفعل' : 'All installments paid for this association');
-      }
-    } catch (e) {
-      Alert.alert(isAr ? 'خطأ' : 'Error', isAr ? 'حدث خطأ أثناء تسجيل القسط' : 'Error recording payment');
-    } finally {
-      setIsSubmittingJameya(false);
-    }
-  };
-
-  const handleConfirmReceiveJameyaPayout = async () => {
-    if (!jameyaPayoutTarget || isSubmittingJameya) return;
-    setIsSubmittingJameya(true);
-    try {
-      const res = await receiveJameyaPayout(
-        jameyaPayoutTarget.item.id,
-        addTransaction,
-        jameyaPayoutTarget.month,
-        deductCurrentInstallment
-      );
-      if (res) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setJameyaPayoutTarget(null);
-        setDeductCurrentInstallment(false);
-        await loadData();
-      } else {
-        Alert.alert(isAr ? 'ملاحظة' : 'Notice', isAr ? 'تم استلام مبلغ هذا الدور سابقاً' : 'Payout already received');
-      }
-    } catch (e) {
-      Alert.alert(isAr ? 'خطأ' : 'Error', isAr ? 'حدث خطأ أثناء تسجيل القبض' : 'Error recording payout');
-    } finally {
-      setIsSubmittingJameya(false);
-    }
-  };
-
-  const handleConfirmDeleteJameya = async () => {
-    if (!deletingJameyaItem) return;
-    try {
-      await deleteJameya(deletingJameyaItem.id);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setDeletingJameyaItem(null);
-      await loadData();
-    } catch (e) {
-      Alert.alert(isAr ? 'خطأ' : 'Error', isAr ? 'فشل الحذف' : 'Failed to delete');
-    }
   };
 
   const getProviderIcon = (prov: InstallmentPlan['provider']) => {
@@ -584,10 +345,10 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
         </Pressable>
         <View style={styles.headerTitleContainer}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>
-            {isAr ? '💳 أقساط وجمعيات' : '💳 Installments & Associations'}
+            {isAr ? '💳 الأقساط والتمويل' : '💳 Installments & BNPL'}
           </Text>
           <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-            {isAr ? 'جدولة الالتزامات الشهرية والتحرر المالي' : 'Manage credit cards, BNPL & savings circles'}
+            {isAr ? 'جدولة الأقساط الشهرية وحاسبة التمويل الذكي' : 'Manage credit cards, BNPL & smart financing'}
           </Text>
         </View>
         <Pressable
@@ -630,24 +391,24 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
           </Pressable>
 
           <Pressable
-            style={[styles.segmentBtn, activeTab === 'jameya' && styles.segmentBtnActive]}
+            style={styles.segmentBtn}
             onPress={() => {
               Haptics.selectionAsync();
-              setActiveTab('jameya');
+              router.push('/jameya' as any);
             }}
           >
             <Ionicons
               name="people-outline"
               size={17}
-              color={activeTab === 'jameya' ? '#FFF' : colors.textSecondary}
+              color="#10B981"
             />
-            <Text style={[styles.segmentText, activeTab === 'jameya' && styles.segmentTextActive]}>
+            <Text style={[styles.segmentText, { color: '#10B981' }]}>
               {isAr ? 'الجمعيات' : 'Circles'}
             </Text>
-            {activeJameyas.length > 0 && (
-              <View style={[styles.badgeCount, activeTab === 'jameya' && { backgroundColor: '#FFFFFF33' }]}>
-                <Text style={[styles.badgeCountText, activeTab === 'jameya' && { color: '#FFF' }]}>
-                  {activeJameyas.length}
+            {activeJameyasCount > 0 && (
+              <View style={[styles.badgeCount, { backgroundColor: '#10B98125' }]}>
+                <Text style={[styles.badgeCountText, { color: '#10B981' }]}>
+                  {activeJameyasCount}
                 </Text>
               </View>
             )}
@@ -1038,267 +799,8 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
               </>
             )}
           </>
-        ) : activeTab === 'jameya' ? (
-          /* --- TAB 2: JAMEYA (ASSOCIATIONS) CONTENT --- */
-          <>
-            {/* Jameya Hero Banner */}
-            <LinearGradient
-              colors={
-                theme === 'dark'
-                  ? ['#064E3B', '#042F2E', '#0A1128']
-                  : ['#ECFDF5', '#D1FAE5', '#EFF6FF']
-              }
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.heroBanner}
-            >
-              <View style={styles.heroTopRow}>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.heroPositionBadge}>
-                    <MaterialCommunityIcons name="handshake" size={14} color="#10B981" />
-                    <Text style={[styles.heroPositionText, { color: '#10B981' }]}>
-                      {isAr ? 'ادخار تعاوني منظم' : 'Zero-interest Savings'}
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.heroMainAmount, { color: theme === 'dark' ? '#FFF' : '#1E293B' }]}>
-                    {formatCurrency(totalJameyaExpectedPayout)}{' '}
-                    <Text style={styles.heroCurrencySymbol}>{currency}</Text>
-                  </Text>
-                  <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: colors.textSecondary }}>
-                    {isAr ? 'إجمالي مبالغ في انتظار القبض' : 'Total Expected ROSCA Pot'}
-                  </Text>
-                </View>
-
-                <View style={[styles.heroIconBadge, { backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.85)' }]}>
-                  <MaterialCommunityIcons
-                    name="handshake"
-                    size={30}
-                    color="#10B981"
-                  />
-                </View>
-              </View>
-
-              {/* Sub Metrics Grid */}
-              <View style={styles.heroSubGrid}>
-                <View style={[styles.heroSubCard, { backgroundColor: theme === 'dark' ? 'rgba(0,0,0,0.32)' : 'rgba(255,255,255,0.75)' }]}>
-                  <View style={styles.heroSubCardHeader}>
-                    <Ionicons name="calendar-outline" size={13} color="#10B981" />
-                    <Text style={styles.heroSubLabel}>{isAr ? 'قسط الجمعيات' : 'Monthly Savings'}</Text>
-                  </View>
-                  <Text style={[styles.heroSubVal, { color: '#10B981' }]}>
-                    {formatCurrency(totalJameyaMonthlyCommitment)} <Text style={{ fontSize: 9 }}>{currency}</Text>
-                  </Text>
-                  <Text style={styles.heroSubCount}>
-                    {isAr ? 'شهرياً' : '/ month'}
-                  </Text>
-                </View>
-
-                <View style={[styles.heroSubCard, { backgroundColor: theme === 'dark' ? 'rgba(0,0,0,0.32)' : 'rgba(255,255,255,0.75)' }]}>
-                  <View style={styles.heroSubCardHeader}>
-                    <Ionicons name="people-outline" size={13} color="#3B82F6" />
-                    <Text style={styles.heroSubLabel}>{isAr ? 'الجمعيات الجارية' : 'Active Circles'}</Text>
-                  </View>
-                  <Text style={[styles.heroSubVal, { color: '#3B82F6' }]}>
-                    {activeJameyas.length}
-                  </Text>
-                  <Text style={styles.heroSubCount}>
-                    {isAr ? 'جمعية نشطة' : 'active'}
-                  </Text>
-                </View>
-
-                <View style={[styles.heroSubCard, { backgroundColor: theme === 'dark' ? 'rgba(0,0,0,0.32)' : 'rgba(255,255,255,0.75)' }]}>
-                  <View style={styles.heroSubCardHeader}>
-                    <Ionicons name="checkmark-done-circle-outline" size={13} color="#F59E0B" />
-                    <Text style={styles.heroSubLabel}>{isAr ? 'المكتملة' : 'Completed'}</Text>
-                  </View>
-                  <Text style={[styles.heroSubVal, { color: '#F59E0B' }]}>
-                    {completedJameyas.length}
-                  </Text>
-                  <Text style={styles.heroSubCount}>
-                    {isAr ? 'جمعية منتهية' : 'completed'}
-                  </Text>
-                </View>
-              </View>
-            </LinearGradient>
-
-            {/* Direct Add Jameya Shortcut Banner */}
-            <Pressable
-              onPress={handleOpenAddJameya}
-              style={({ pressed }) => [
-                styles.createActionBanner,
-                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-                pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
-              ]}
-            >
-              <View style={styles.createActionLeft}>
-                <View style={[styles.createActionIcon, { backgroundColor: '#10B98118' }]}>
-                  <Ionicons name="add-circle" size={26} color="#10B981" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.createActionTitle, { color: colors.text }]}>
-                    {isAr ? 'إضافة جمعية شهرية جديدة' : 'Join / Create Monthly Circle'}
-                  </Text>
-                  <Text style={[styles.createActionSubtitle, { color: colors.textSecondary }]}>
-                    {isAr ? 'حدد قيمة السهم، عدد الأشهر، ومواعيد القبض' : 'Set share amount, months & turn'}
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name={isAr ? 'chevron-back' : 'chevron-forward'} size={18} color={colors.textTertiary} />
-            </Pressable>
-
-            {/* Active Associations Section Title */}
-            <Text style={styles.sectionTitle}>
-              {isAr ? `الجمعيات الجارية (${activeJameyas.length})` : `Active Associations (${activeJameyas.length})`}
-            </Text>
-
-            {activeJameyas.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <MaterialCommunityIcons name="account-group" size={48} color={colors.primary} />
-                <Text style={styles.emptyTitle}>
-                  {isAr ? 'لا توجد جمعيات نشطة حالياً' : 'No Active Associations'}
-                </Text>
-                <Text style={styles.emptySub}>
-                  {isAr
-                    ? 'انقر على زر الإضافة (+) لإضافة جمعية جديدة وتتبع أقساطها وشهور قبضها بسهولة'
-                    : 'Tap (+) to add a new association and track monthly payouts'}
-                </Text>
-                <Pressable style={styles.primaryActionBtn} onPress={handleOpenAddJameya}>
-                  <Ionicons name="add" size={18} color="#FFF" />
-                  <Text style={styles.primaryActionBtnText}>
-                    {isAr ? 'إضافة جمعية جديدة' : 'Add Association'}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : (
-              activeJameyas.map((item) => {
-                const shares = item.sharesCount || 1;
-                const singleVal = item.singleShareAmount || (item.monthlyAmount / shares);
-                const potPerShare = singleVal * item.totalMonths;
-                const totalPotAll = potPerShare * shares;
-                const progress = item.paidMonthsCount / item.totalMonths;
-                const payoutMonthsList = item.payoutMonths && item.payoutMonths.length > 0
-                  ? item.payoutMonths
-                  : [item.payoutMonth || 1];
-                const receivedList = item.receivedPayoutMonths || [];
-
-                return (
-                  <View key={item.id} style={styles.planCard}>
-                    <View style={styles.planHeader}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' }}>
-                        <Text style={styles.planTitle}>{item.name}</Text>
-                        {renderSharesBadge(shares)}
-                      </View>
-
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Pressable onPress={() => handleOpenEditJameya(item)} hitSlop={12} style={styles.deleteBtn}>
-                          <Ionicons name="create-outline" size={18} color={colors.textSecondary} />
-                        </Pressable>
-                        <Pressable onPress={() => setDeletingJameyaItem(item)} hitSlop={12} style={styles.deleteBtn}>
-                          <Ionicons name="trash-outline" size={18} color="#EF4444" />
-                        </Pressable>
-                      </View>
-                    </View>
-
-                    {/* Stats Grid */}
-                    <View style={styles.jameyaStatsGrid}>
-                      <View style={styles.jameyaStatBox}>
-                        <Text style={styles.jameyaStatLabel}>{isAr ? 'إجمالي قسطك' : 'Monthly Pay'}</Text>
-                        <Text style={styles.jameyaStatValue}>{formatCurrency(item.monthlyAmount)} {currency}</Text>
-                      </View>
-                      <View style={styles.jameyaStatBox}>
-                        <Text style={styles.jameyaStatLabel}>{isAr ? 'إجمالي القبض' : 'Total Pot'}</Text>
-                        <Text style={[styles.jameyaStatValue, { color: colors.income }]}>{formatCurrency(totalPotAll)} {currency}</Text>
-                      </View>
-                      <View style={styles.jameyaStatBox}>
-                        <Text style={styles.jameyaStatLabel}>{isAr ? 'المسدد' : 'Paid'}</Text>
-                        <Text style={styles.jameyaStatValue}>{item.paidMonthsCount} / {item.totalMonths} {isAr ? 'أشهر' : 'mos'}</Text>
-                      </View>
-                    </View>
-
-                    {/* Progress Track */}
-                    <View style={styles.progressTrack}>
-                      <View style={[styles.progressBar, { width: `${Math.min(100, progress * 100)}%` }]} />
-                    </View>
-
-                    {/* Payout Schedule Section */}
-                    <Text style={styles.payoutSectionTitle}>
-                      {isAr
-                        ? `مواعيد الاستحقاق (قبض ${formatCurrency(potPerShare)} ${currency} لكل اسم):`
-                        : `Payout Schedule (${formatCurrency(potPerShare)} ${currency} per share):`}
-                    </Text>
-                    <View style={styles.payoutMonthsRow}>
-                      {payoutMonthsList.map((mNum, idx) => {
-                        const isReceived = receivedList.includes(mNum);
-                        const isCurrentTurn = item.paidMonthsCount + 1 >= mNum;
-
-                        return (
-                          <Pressable
-                            key={`${mNum}_${idx}`}
-                            disabled={isReceived}
-                            style={[
-                              styles.payoutMonthChip,
-                              isReceived && styles.payoutMonthChipReceived,
-                              !isReceived && isCurrentTurn && styles.payoutMonthChipCurrent,
-                            ]}
-                            onPress={() => {
-                              setDeductCurrentInstallment((item.paidMonthsCount || 0) < item.totalMonths);
-                              setJameyaPayoutTarget({ item, month: mNum });
-                            }}
-                          >
-                            <Ionicons
-                              name={isReceived ? 'checkmark-circle' : isCurrentTurn ? 'cash' : 'time-outline'}
-                              size={14}
-                              color={isReceived ? colors.primary : isCurrentTurn ? '#FFF' : colors.textSecondary}
-                            />
-                            <Text
-                              style={[
-                                styles.payoutMonthChipText,
-                                isReceived && styles.payoutMonthChipTextReceived,
-                                !isReceived && isCurrentTurn && styles.payoutMonthChipTextCurrent,
-                              ]}
-                            >
-                              {payoutMonthsList.length > 1 ? (isAr ? `الاسم ${idx + 1}: الشهر ${mNum}` : `Slot ${idx + 1}: Month ${mNum}`) : (isAr ? `الشهر الـ ${mNum}` : `Month ${mNum}`)}
-                              {isReceived ? (isAr ? ' (تم القبض 🟢)' : ' (Done)') : (isAr ? ' (قبض الآن 💰)' : ' (Receive)')}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-
-                    <View style={styles.divider} />
-
-                    <Pressable style={styles.payJameyaMonthBtn} onPress={() => setPayingJameyaItem(item)}>
-                      <MaterialCommunityIcons name="piggy-bank-outline" size={18} color="#FFF" />
-                      <Text style={styles.payJameyaMonthBtnText}>{isAr ? 'تسديد قسط هذا الشهر (ادخار)' : 'Pay This Month (Savings)'}</Text>
-                    </Pressable>
-                  </View>
-                );
-              })
-            )}
-
-            {/* Completed Associations */}
-            {completedJameyas.length > 0 && (
-              <>
-                <Text style={[styles.sectionTitle, { marginTop: 20 }]}>
-                  {isAr ? `الجمعيات المكتملة (${completedJameyas.length})` : `Completed Associations (${completedJameyas.length})`}
-                </Text>
-                {completedJameyas.map((item) => (
-                  <View key={item.id} style={[styles.planCard, { opacity: 0.65 }]}>
-                    <View style={styles.planHeader}>
-                      <Text style={styles.planTitle}>{item.name}</Text>
-                      <View style={styles.badgeSuccess}>
-                        <Ionicons name="checkmark-done-circle" size={16} color={colors.primary} />
-                        <Text style={styles.badgeSuccessText}>{isAr ? 'مكتملة بالكامل' : 'Fully Completed'}</Text>
-                      </View>
-                    </View>
-                  </View>
-                ))}
-              </>
-            )}
-          </>
         ) : (
-          /* --- TAB 3: SMART FINANCE CALCULATOR --- */
+          /* --- TAB 2: SMART FINANCE CALCULATOR --- */
           <SmartFinanceCalculator
             onPlanCreated={loadData}
             onSwitchToInstallmentsTab={() => setActiveTab('installments')}
@@ -1588,302 +1090,6 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* --- Add/Edit Jameya Modal --- */}
-      <Modal visible={jameyaModalVisible} animationType="slide" transparent onRequestClose={() => setJameyaModalVisible(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {editingJameya ? (isAr ? 'تعديل الجمعية' : 'Edit Association') : (isAr ? 'إضافة جمعية جديدة' : 'Add Association')}
-              </Text>
-              <Pressable onPress={() => setJameyaModalVisible(false)} hitSlop={15}>
-                <Ionicons name="close" size={24} color={colors.text} />
-              </Pressable>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 30 }} style={{ maxHeight: Dimensions.get('window').height * 0.75 }}>
-              <View style={styles.formGroup}>
-                <Text style={styles.label}>{isAr ? 'اسم الجمعية / المجموعة' : 'Association Name'}</Text>
-                <TextInput
-                  style={[styles.input, isAr ? styles.inputAr : styles.inputEn]}
-                  placeholder={isAr ? 'مثال: جمعية الأصدقاء، جمعية الساير' : 'e.g. Friends ROSCA'}
-                  placeholderTextColor={colors.textTertiary}
-                  value={jameyaName}
-                  onChangeText={setJameyaName}
-                />
-              </View>
-
-              {/* Shares Count Quick Select */}
-              <View style={styles.formGroup}>
-                <Text style={styles.label}>{isAr ? 'عدد الأسماء / الأسهم التي تشارك بها:' : 'Participation Shares/Names:'}</Text>
-                <View style={styles.sharesChipsRow}>
-                  {[
-                    { label: isAr ? '0.5 (نصف اسم)' : '0.5 Share', val: '0.5' },
-                    { label: isAr ? '1 (اسم واحد)' : '1 Share', val: '1' },
-                    { label: isAr ? '2 (اسمين)' : '2 Shares', val: '2' },
-                    { label: isAr ? '3 (3 أسماء)' : '3 Shares', val: '3' },
-                  ].map((chip) => (
-                    <Pressable
-                      key={chip.val}
-                      style={[styles.shareChip, jameyaSharesCount === chip.val && styles.shareChipActive]}
-                      onPress={() => {
-                        Haptics.selectionAsync();
-                        setJameyaSharesCount(chip.val);
-                      }}
-                    >
-                      <Text style={[styles.shareChipText, jameyaSharesCount === chip.val && styles.shareChipTextActive]}>
-                        {chip.label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={[styles.formGroup, { flex: 1 }]}>
-                  <Text style={styles.label}>{isAr ? 'مبلغ الاسم/السهم الواحد' : 'Single Share Value'}</Text>
-                  <TextInput
-                    style={[styles.input, isAr ? styles.inputAr : styles.inputEn]}
-                    placeholder="100"
-                    placeholderTextColor={colors.textTertiary}
-                    keyboardType="numeric"
-                    value={jameyaSingleShareAmount}
-                    onChangeText={setJameyaSingleShareAmount}
-                  />
-                </View>
-
-                <View style={[styles.formGroup, { flex: 1 }]}>
-                  <Text style={styles.label}>{isAr ? 'إجمالي الأشهر/الأعضاء' : 'Total Months / Members'}</Text>
-                  <TextInput
-                    style={[styles.input, isAr ? styles.inputAr : styles.inputEn]}
-                    placeholder="8"
-                    placeholderTextColor={colors.textTertiary}
-                    keyboardType="numeric"
-                    value={jameyaTotalMonths}
-                    onChangeText={setJameyaTotalMonths}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.formGroup}>
-                <Text style={styles.label}>{isAr ? 'عدد الشهور المدفوعة' : 'Paid Months'}</Text>
-                <TextInput
-                  style={[styles.input, isAr ? styles.inputAr : styles.inputEn]}
-                  placeholder="0"
-                  placeholderTextColor={colors.textTertiary}
-                  keyboardType="numeric"
-                  value={jameyaPaidMonthsInput}
-                  onChangeText={setJameyaPaidMonthsInput}
-                />
-                {editingJameya && (
-                  <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: colors.textTertiary, marginTop: 4 }}>
-                    {isAr
-                      ? '💡 تعديل الشهور المدفوعة هنا يحدّث عدّاد الجمعية وصافي أصولها بدون خصم جديد من رصيد المحفظة.'
-                      : '💡 Adjusting paid months updates circle progress & net asset without adding a duplicate wallet expense.'}
-                  </Text>
-                )}
-              </View>
-
-              {/* Dynamic Payout Months Inputs */}
-              <View style={styles.previewBox}>
-                <Text style={styles.previewTitle}>
-                  {isAr
-                    ? `شهور ترتيب قبضك (${jameyaPayoutMonthsInputs.length} ${jameyaPayoutMonthsInputs.length > 1 ? 'شهور لـ ' + jameyaPayoutMonthsInputs.length + ' أسماء' : 'شهر'})`
-                    : `Payout Months (${jameyaPayoutMonthsInputs.length} slots)`}
-                </Text>
-                
-                <View style={{ gap: 8, marginTop: 6 }}>
-                  {jameyaPayoutMonthsInputs.map((val, idx) => (
-                    <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Text style={styles.previewLabel}>
-                        {jameyaPayoutMonthsInputs.length > 1 ? (isAr ? `الاسم الـ ${idx + 1}:` : `Slot #${idx + 1}:`) : (isAr ? 'ترتيب القبض:' : 'Payout Turn:')}
-                      </Text>
-                      <TextInput
-                        style={[styles.input, { flex: 1, paddingVertical: 6 }]}
-                        placeholder={isAr ? `ترتيب الشهر (مثلاً ${idx === 0 ? 5 : 8})` : `Month index (e.g. ${idx === 0 ? 5 : 8})`}
-                        placeholderTextColor={colors.textTertiary}
-                        keyboardType="numeric"
-                        value={val}
-                        onChangeText={(txt) => {
-                          const updated = [...jameyaPayoutMonthsInputs];
-                          updated[idx] = txt;
-                          setJameyaPayoutMonthsInputs(updated);
-                        }}
-                      />
-                    </View>
-                  ))}
-                </View>
-              </View>
-
-              {/* Live Auto-Calculated Pot Preview */}
-              {computedSingleShareVal > 0 && computedTotalMonthsVal > 0 ? (
-                <View style={styles.previewBox}>
-                  <View style={styles.previewRow}>
-                    <Text style={styles.previewLabel}>{isAr ? 'قسطك الشهري الإجمالي:' : 'Your Total Monthly Pay:'}</Text>
-                    <Text style={[styles.previewVal, { color: colors.text, fontFamily: 'Cairo_700Bold' }]}>
-                      {formatCurrency(computedMonthlyTotalPay)} {currency}
-                    </Text>
-                  </View>
-                  <View style={styles.previewRow}>
-                    <Text style={styles.previewLabel}>{isAr ? 'مبلغ قبض كل اسم في شهره:' : 'Payout per share:'}</Text>
-                    <Text style={[styles.previewVal, { color: colors.income, fontFamily: 'Cairo_700Bold' }]}>
-                      {formatCurrency(computedPotPerShare)} {currency}
-                    </Text>
-                  </View>
-                  <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
-                  <Text style={styles.previewLabel}>{isAr ? 'إجمالي ما ستقبضه من الجمعية كاملاً:' : 'Your Total Association Payout:'}</Text>
-                  <Text style={[styles.previewVal, { color: colors.primary, fontFamily: 'Cairo_700Bold', fontSize: 16 }]}>
-                    {formatCurrency(computedTotalJameyaPayout)} {currency}
-                  </Text>
-                </View>
-              ) : null}
-
-              {jameyaFormError ? (
-                <View style={{ backgroundColor: '#EF444415', borderWidth: 1, borderColor: '#EF444450', borderRadius: 12, padding: 10 }}>
-                  <Text style={{ color: '#EF4444', fontFamily: 'Cairo_700Bold', fontSize: 13, textAlign: 'center' }}>
-                    ⚠️ {jameyaFormError}
-                  </Text>
-                </View>
-              ) : null}
-
-              <Pressable style={styles.submitBtn} onPress={handleSaveJameya}>
-                <Text style={styles.submitBtnText}>{isAr ? 'حفظ الجمعية وتفعيل التتبع' : 'Save Association'}</Text>
-              </Pressable>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* --- CUSTOM MODAL: Pay Jameya Month --- */}
-      {payingJameyaItem && (
-        <Modal visible transparent animationType="fade">
-          <View style={styles.customModalOverlay}>
-            <View style={styles.customModalCard}>
-              <View style={styles.customModalIconCircle}>
-                <MaterialCommunityIcons name="piggy-bank" size={32} color={colors.primary} />
-              </View>
-
-              <Text style={styles.customModalTitle}>
-                {isAr ? 'تسديد قسط الجمعية (ادخار)' : 'Save Monthly Installment'}
-              </Text>
-
-              <Text style={styles.customModalSubDetail}>
-                {isAr
-                  ? `سيتم اقتطاع مبلغ (${formatCurrency(payingJameyaItem.monthlyAmount)} ${currency}) وتصنيفه كـ "ادخار جمعية" لحفظ كفايتك وتنمية أصولك.`
-                  : `Will record a savings allocation of (${formatCurrency(payingJameyaItem.monthlyAmount)} ${currency}).`}
-              </Text>
-
-              <View style={styles.customModalActionsRow}>
-                <Pressable style={[styles.customModalBtn, styles.customModalBtnCancel]} onPress={() => setPayingJameyaItem(null)}>
-                  <Text style={styles.customModalBtnCancelText}>{isAr ? 'إلغاء' : 'Cancel'}</Text>
-                </Pressable>
-
-                <Pressable style={[styles.customModalBtn, styles.customModalBtnConfirm]} onPress={handleConfirmPayJameyaMonth} disabled={isSubmittingJameya}>
-                  <Text style={styles.customModalBtnConfirmText}>{isAr ? 'تأكيد الاقتطاع الادخاري 💰' : 'Confirm Savings 💰'}</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
-
-      {/* --- CUSTOM MODAL: Receive Jameya Payout --- */}
-      {jameyaPayoutTarget && (
-        <Modal visible transparent animationType="fade">
-          <View style={styles.customModalOverlay}>
-            <View style={styles.customModalCard}>
-              <View style={[styles.customModalIconCircle, { backgroundColor: colors.income + '15' }]}>
-                <MaterialCommunityIcons name="cash-fast" size={32} color={colors.income} />
-              </View>
-
-              <Text style={styles.customModalTitle}>
-                {isAr
-                  ? `قبض دور الجمعية ${jameyaPayoutTarget.month ? '(الشهر الـ ' + jameyaPayoutTarget.month + ')' : ''}`
-                  : 'Receive Association Pot'}
-              </Text>
-
-              <Text style={styles.customModalSubDetail}>
-                {isAr
-                  ? `حصيلة قبض هذا الدور هي (${formatCurrency(
-                      ((jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1))) * jameyaPayoutTarget.item.totalMonths)
-                    )} ${currency}). اختر كيفية تسجيلها بالمحفظة:`
-                  : `Pot payout amount.`}
-              </Text>
-
-              {/* Net vs Gross Payout Option Selector */}
-              <View style={{ width: '100%', marginVertical: 10, gap: 8 }}>
-                {((jameyaPayoutTarget.item.paidMonthsCount || 0) < jameyaPayoutTarget.item.totalMonths) && (
-                  <Pressable
-                    style={[styles.payoutOptionBox, deductCurrentInstallment && styles.payoutOptionBoxActive]}
-                    onPress={() => setDeductCurrentInstallment(true)}
-                  >
-                    <Ionicons name={deductCurrentInstallment ? 'radio-button-on' : 'radio-button-off'} size={18} color={deductCurrentInstallment ? colors.primary : colors.textSecondary} />
-                    <Text style={styles.payoutOptionText}>
-                      {isAr ? 'قبض الصافي بعد خصم قسطك الشهري واحتسابه مدفوعاً' : 'Net Pot (deduct monthly installment & mark paid)'} (
-                      {formatCurrency(
-                        Math.max(
-                          0,
-                          ((jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1))) * jameyaPayoutTarget.item.totalMonths) -
-                          (jameyaPayoutTarget.item.monthlyAmount || 0)
-                        )
-                      )} {currency})
-                    </Text>
-                  </Pressable>
-                )}
-
-                <Pressable
-                  style={[styles.payoutOptionBox, !deductCurrentInstallment && styles.payoutOptionBoxActive]}
-                  onPress={() => setDeductCurrentInstallment(false)}
-                >
-                  <Ionicons name={!deductCurrentInstallment ? 'radio-button-on' : 'radio-button-off'} size={18} color={!deductCurrentInstallment ? colors.primary : colors.textSecondary} />
-                  <Text style={styles.payoutOptionText}>
-                    {isAr ? 'قبض الحصيلة الكاملة للأعضاء' : 'Full Pot'} (
-                    {formatCurrency(((jameyaPayoutTarget.item.singleShareAmount || (jameyaPayoutTarget.item.monthlyAmount / (jameyaPayoutTarget.item.sharesCount || 1))) * jameyaPayoutTarget.item.totalMonths))} {currency})
-                  </Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.customModalActionsRow}>
-                <Pressable style={[styles.customModalBtn, styles.customModalBtnCancel]} onPress={() => setJameyaPayoutTarget(null)}>
-                  <Text style={styles.customModalBtnCancelText}>{isAr ? 'إلغاء' : 'Cancel'}</Text>
-                </Pressable>
-
-                <Pressable style={[styles.customModalBtn, { backgroundColor: colors.income }]} onPress={handleConfirmReceiveJameyaPayout} disabled={isSubmittingJameya}>
-                  <Text style={styles.customModalBtnConfirmText}>{isAr ? 'تأكيد الاستلام 🎉' : 'Confirm Payout 🎉'}</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
-
-      {/* --- CUSTOM MODAL: Delete Jameya Item --- */}
-      {deletingJameyaItem && (
-        <Modal visible transparent animationType="fade">
-          <View style={styles.customModalOverlay}>
-            <View style={styles.customModalCard}>
-              <View style={[styles.customModalIconCircle, { backgroundColor: '#EF444415' }]}>
-                <Ionicons name="trash-outline" size={28} color="#EF4444" />
-              </View>
-
-              <Text style={styles.customModalTitle}>{isAr ? 'حذف الجمعية' : 'Delete Association'}</Text>
-              <Text style={styles.customModalSubDetail}>
-                {isAr ? `هل أنت تأكد من حذف جمعية "${deletingJameyaItem.name}"؟` : `Are you sure you want to delete "${deletingJameyaItem.name}"?`}
-              </Text>
-
-              <View style={styles.customModalActionsRow}>
-                <Pressable style={[styles.customModalBtn, styles.customModalBtnCancel]} onPress={() => setDeletingJameyaItem(null)}>
-                  <Text style={styles.customModalBtnCancelText}>{isAr ? 'إلغاء' : 'Cancel'}</Text>
-                </Pressable>
-
-                <Pressable style={[styles.customModalBtn, { backgroundColor: '#EF4444' }]} onPress={handleConfirmDeleteJameya}>
-                  <Text style={styles.customModalBtnConfirmText}>{isAr ? 'حذف الجمعية' : 'Delete Association'}</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
       {/* --- SMART QUICK ADD ACTION SHEET MODAL --- */}
       <Modal
         visible={quickAddMenuVisible}
@@ -1946,7 +1152,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
               <Ionicons name={isAr ? "chevron-back" : "chevron-forward"} size={18} color={colors.textTertiary} />
             </Pressable>
 
-            {/* Option 2: Add Jameya */}
+            {/* Option 2: Open Money Circles (ROSCA) */}
             <Pressable
               style={({ pressed }) => [
                 styles.quickAddCard,
@@ -1954,8 +1160,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
               ]}
               onPress={() => {
                 setQuickAddMenuVisible(false);
-                setActiveTab('jameya');
-                handleOpenAddJameya();
+                router.push('/jameya' as any);
               }}
             >
               <View style={[styles.quickAddCardIcon, { backgroundColor: '#10B98120' }]}>
@@ -1963,10 +1168,10 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
               </View>
               <View style={styles.quickAddCardContent}>
                 <Text style={styles.quickAddCardTitle}>
-                  {isAr ? 'إضافة جمعية شهرية' : 'Add Monthly Circle'}
+                  {isAr ? 'إدارة الجمعيات (ROSCA)' : 'Money Circles (ROSCA)'}
                 </Text>
                 <Text style={styles.quickAddCardSub}>
-                  {isAr ? 'ادخار تعاوني بدون فوائد، تحديد الأسهم وموعد القبض' : 'Zero-interest peer ROSCA savings and turns'}
+                  {isAr ? 'ادخار تعاوني بدون فوائد، متابعة الأدوار والقبض' : 'Zero-interest peer ROSCA savings and turns'}
                 </Text>
               </View>
               <Ionicons name={isAr ? "chevron-back" : "chevron-forward"} size={18} color={colors.textTertiary} />
