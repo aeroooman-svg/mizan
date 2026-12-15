@@ -103,6 +103,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
   const [jameyaName, setJameyaName] = useState('');
   const [jameyaSingleShareAmount, setJameyaSingleShareAmount] = useState('');
   const [jameyaSharesCount, setJameyaSharesCount] = useState('1');
+  const [jameyaPaidMonthsInput, setJameyaPaidMonthsInput] = useState('0');
   const [jameyaTotalMonths, setJameyaTotalMonths] = useState('8');
   const [jameyaStartMonth, setJameyaStartMonth] = useState(new Date().toISOString().substring(0, 7));
   const [jameyaWalletId, setJameyaWalletId] = useState(selectedWallet?.id || wallets[0]?.id || '');
@@ -256,6 +257,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
     setJameyaSingleShareAmount('');
     setJameyaSharesCount('1');
     setJameyaTotalMonths('8');
+    setJameyaPaidMonthsInput('0');
     setJameyaPayoutMonthsInputs(['1']);
     setJameyaStartMonth(new Date().toISOString().substring(0, 7));
     setJameyaWalletId(selectedWallet?.id || wallets[0]?.id || '');
@@ -273,6 +275,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
     setJameyaSingleShareAmount(shareVal.toString());
     setJameyaSharesCount(count.toString());
     setJameyaTotalMonths(item.totalMonths.toString());
+    setJameyaPaidMonthsInput((item.paidMonthsCount || 0).toString());
 
     const pm = item.payoutMonths && item.payoutMonths.length > 0
       ? item.payoutMonths.map(n => n.toString())
@@ -374,6 +377,8 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
       return;
     }
 
+    const parsedPaidMonths = Math.max(0, Math.min(computedTotalMonthsVal, parseInt(jameyaPaidMonthsInput, 10) || 0));
+
     try {
       await saveJameya({
         id: editingJameya?.id,
@@ -386,7 +391,7 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
         payoutMonths: parsedPayoutMonths,
         receivedPayoutMonths: editingJameya ? editingJameya.receivedPayoutMonths : [],
         startMonth: jameyaStartMonth || new Date().toISOString().substring(0, 7),
-        paidMonthsCount: editingJameya ? editingJameya.paidMonthsCount : 0,
+        paidMonthsCount: parsedPaidMonths,
         isPayoutReceived: editingJameya ? editingJameya.isPayoutReceived : false,
         walletId: targetWalletId,
       });
@@ -1658,6 +1663,25 @@ export default function InstallmentsScreen({ initialTab }: InstallmentsScreenPro
                     onChangeText={setJameyaTotalMonths}
                   />
                 </View>
+              </View>
+
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>{isAr ? 'عدد الشهور المدفوعة' : 'Paid Months'}</Text>
+                <TextInput
+                  style={[styles.input, isAr ? styles.inputAr : styles.inputEn]}
+                  placeholder="0"
+                  placeholderTextColor={colors.textTertiary}
+                  keyboardType="numeric"
+                  value={jameyaPaidMonthsInput}
+                  onChangeText={setJameyaPaidMonthsInput}
+                />
+                {editingJameya && (
+                  <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: colors.textTertiary, marginTop: 4 }}>
+                    {isAr
+                      ? '💡 تعديل الشهور المدفوعة هنا يحدّث عدّاد الجمعية وصافي أصولها بدون خصم جديد من رصيد المحفظة.'
+                      : '💡 Adjusting paid months updates circle progress & net asset without adding a duplicate wallet expense.'}
+                  </Text>
+                )}
               </View>
 
               {/* Dynamic Payout Months Inputs */}
