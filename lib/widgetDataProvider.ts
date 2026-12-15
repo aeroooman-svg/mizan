@@ -8,7 +8,7 @@
 
 import { Transaction, Wallet } from './storage';
 import { getCategoryName } from './i18n';
-import { predictCashflow } from './financialEngine';
+import { predictCashflow, calculateOperationalCashflow } from './financialEngine';
 
 export interface WidgetData {
   balance: number;
@@ -98,21 +98,14 @@ export function getWidgetData(
     return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   });
 
-  const monthlyIncome = monthlyTxns
-    .filter(t => t.type === 'income' || (t.type === 'transfer' && wallet && t.toWalletId === wallet.id))
-    .reduce((s, t) => s + t.amount, 0);
-  const monthlyExpense = monthlyTxns
-    .filter(t => t.type === 'expense' || (t.type === 'transfer' && wallet && t.walletId === wallet.id))
-    .reduce((s, t) => s + t.amount, 0);
-  const balance = monthlyIncome - monthlyExpense;
+  const { income: monthlyIncome, expense: monthlyExpense, net: balance } = calculateOperationalCashflow(monthlyTxns, wallet?.id);
 
-  // Today
+  // Today (unified operational cashflow)
   const todayTxns = walletTxns.filter(t => {
     const d = new Date(t.date);
     return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   });
-  const todaySpent = todayTxns.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  const todayEarned = todayTxns.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+  const { income: todayEarned, expense: todaySpent } = calculateOperationalCashflow(todayTxns, wallet?.id);
 
   // Daily budget remaining
   const totalBudget = Object.values(budgets).reduce((s, v) => s + v, 0);

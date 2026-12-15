@@ -35,6 +35,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 import { getExchangeRates, convertAmount } from '@/lib/currencyApi';
 import { getAllTags, Tag, parseTransactionTags } from '@/lib/tagStorage';
+import { calculateOperationalCashflow } from '@/lib/financialEngine';
 
 type FilterType = 'all' | 'expense' | 'savings' | 'income';
 type ViewMode = 'list' | 'heatmap';
@@ -187,9 +188,7 @@ export default function TransactionsScreen() {
   const handleExportPDF = async () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     
-    const totalInc = filteredTransactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const totalExp = filteredTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-    const bal = totalInc - totalExp;
+    const { income: totalInc, expense: totalExp, net: bal } = calculateOperationalCashflow(filteredTransactions, selectedWallet?.id);
 
     const title = language === 'ar' ? 'تقرير المعاملات المالية' : 'Financial Transactions Report';
     const walletName = selectedWallet?.name || (language === 'ar' ? 'المحفظة' : 'Wallet');

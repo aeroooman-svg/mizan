@@ -9,6 +9,7 @@
 import { Transaction, Wallet } from './storage';
 import { getCategoryById } from './categories';
 import { getCategoryName } from './i18n';
+import { calculateOperationalCashflow, isOperationalExpenseTx } from './financialEngine';
 
 // ── Types ──────────────────────────────────────────────
 
@@ -94,7 +95,7 @@ function analyzeDayOfWeekPattern(txns: Transaction[], lang: 'ar' | 'en'): Spendi
   const dayCounts: number[] = [0, 0, 0, 0, 0, 0, 0];
   const days = lang === 'ar' ? DAYS_AR : DAYS_EN;
 
-  const expenses = txns.filter(t => t.type === 'expense');
+  const expenses = txns.filter(t => isOperationalExpenseTx(t));
   for (const tx of expenses) {
     const dayIndex = new Date(tx.date).getDay();
     dayTotals[dayIndex] += tx.amount;
@@ -126,8 +127,8 @@ function analyzeDayOfWeekPattern(txns: Transaction[], lang: 'ar' | 'en'): Spendi
 
 /** Compare category spending between this month and last month */
 function analyzeCategoryTrends(txns: Transaction[], lang: 'ar' | 'en'): CategoryTrend[] {
-  const thisMonthTxns = getCurrentMonthTxns(txns).filter(t => t.type === 'expense');
-  const lastMonthTxns = getLastMonthTxns(txns).filter(t => t.type === 'expense');
+  const thisMonthTxns = getCurrentMonthTxns(txns).filter(t => isOperationalExpenseTx(t));
+  const lastMonthTxns = getLastMonthTxns(txns).filter(t => isOperationalExpenseTx(t));
 
   const thisMonthMap: Record<string, number> = {};
   const lastMonthMap: Record<string, number> = {};
@@ -171,7 +172,7 @@ function detectAnomalies(txns: Transaction[], lang: 'ar' | 'en'): AnomalyDetecti
   const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const fourWeeksAgo = new Date(now.getTime() - 28 * 24 * 60 * 60 * 1000);
 
-  const expenses = txns.filter(t => t.type === 'expense');
+  const expenses = txns.filter(t => isOperationalExpenseTx(t));
 
   // This week's spending by category
   const thisWeek: Record<string, number> = {};
@@ -210,13 +211,12 @@ function detectAnomalies(txns: Transaction[], lang: 'ar' | 'en'): AnomalyDetecti
 }
 
 /** Predict future savings based on current trajectory */
-function predictFutureSavings(txns: Transaction[], months: number): { total: number; monthlyAvg: number } {
+function predictFutureSavings(txns: Transaction[], months: number, walletId?: string): { total: number; monthlyAvg: number } {
   const now = new Date();
   const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, 1);
 
   const recentTxns = txns.filter(t => new Date(t.date) >= threeMonthsAgo);
-  const income = recentTxns.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const expense = recentTxns.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+  const { income, expense } = calculateOperationalCashflow(recentTxns, walletId);
 
   const monthsInData = Math.max(1, Math.min(3, Math.ceil((now.getTime() - threeMonthsAgo.getTime()) / (30 * 24 * 60 * 60 * 1000))));
   const monthlyAvgSaving = (income - expense) / monthsInData;
@@ -229,7 +229,7 @@ function predictFutureSavings(txns: Transaction[], months: number): { total: num
 
 /** Get top spending categories this month */
 function getTopCategories(txns: Transaction[], lang: 'ar' | 'en', limit = 3): { name: string; total: number; percent: number }[] {
-  const monthlyExpenses = getCurrentMonthTxns(txns).filter(t => t.type === 'expense');
+  const monthlyExpenses = getCurrentMonthTxns(txns).filter(t => isOperationalExpenseTx(t));
   const totalExpense = monthlyExpenses.reduce((s, t) => s + t.amount, 0);
   if (totalExpense === 0) return [];
 
@@ -249,16 +249,17 @@ function getTopCategories(txns: Transaction[], lang: 'ar' | 'en', limit = 3): { 
 }
 
 /** Get today's spending summary */
-function getTodaySummary(txns: Transaction[]): { spent: number; earned: number; count: number } {
+export function getTodaySummary(txns: Transaction[], walletId?: string): { spent: number; earned: number; count: number } {
   const now = new Date();
   const today = txns.filter(t => {
     const d = new Date(t.date);
     return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   });
 
+  const { income, expense } = calculateOperationalCashflow(today, walletId);
   return {
-    spent: today.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0),
-    earned: today.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0),
+    spent: expense,
+    earned: income,
     count: today.length,
   };
 }
@@ -373,7 +374,7 @@ export function getSmartResponse(question: string, ctx: FinancialContext): strin
           : 'Please specify the amount or product you want to buy, and I\'ll calculate if you can afford it. Example: "Can I buy an iPhone?" or "Can I spend 5000?"';
       }
 
-      const prediction = predictFutureSavings(walletTxns, 1);
+      const prediction = predictFutureSavings(walletTxns, 1, ctx.selectedWallet?.id);
       const currentBalance = ctx.balance;
       const monthlyNet = prediction.monthlyAvg;
 
@@ -426,8 +427,8 @@ export function getSmartResponse(question: string, ctx: FinancialContext): strin
       const increasing = trends.filter(t => t.direction === 'up').slice(0, 3);
       const decreasing = trends.filter(t => t.direction === 'down').slice(0, 3);
 
-      const thisMonthTotal = getCurrentMonthTxns(walletTxns).filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-      const lastMonthTotal = getLastMonthTxns(walletTxns).filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+      const thisMonthTotal = calculateOperationalCashflow(getCurrentMonthTxns(walletTxns), ctx.selectedWallet?.id).expense;
+      const lastMonthTotal = calculateOperationalCashflow(getLastMonthTxns(walletTxns), ctx.selectedWallet?.id).expense;
       const overallChange = lastMonthTotal > 0 ? Math.round(((thisMonthTotal - lastMonthTotal) / lastMonthTotal) * 100) : 0;
 
       if (lang === 'ar') {
@@ -476,9 +477,9 @@ export function getSmartResponse(question: string, ctx: FinancialContext): strin
     }
 
     case 'prediction': {
-      const pred3 = predictFutureSavings(walletTxns, 3);
-      const pred6 = predictFutureSavings(walletTxns, 6);
-      const pred12 = predictFutureSavings(walletTxns, 12);
+      const pred3 = predictFutureSavings(walletTxns, 3, ctx.selectedWallet?.id);
+      const pred6 = predictFutureSavings(walletTxns, 6, ctx.selectedWallet?.id);
+      const pred12 = predictFutureSavings(walletTxns, 12, ctx.selectedWallet?.id);
 
       if (lang === 'ar') {
         let msg = `🔮 توقعات مدخراتك المستقبلية:\n\n`;
@@ -533,7 +534,7 @@ export function getSmartResponse(question: string, ctx: FinancialContext): strin
     }
 
     case 'today_summary': {
-      const today = getTodaySummary(walletTxns);
+      const today = getTodaySummary(walletTxns, ctx.selectedWallet?.id);
       if (today.count === 0) {
         return lang === 'ar'
           ? '📭 لم تسجل أي معاملات اليوم بعد. يوم مثالي لتوفير المال! 😊'
@@ -635,7 +636,7 @@ export function getSmartResponse(question: string, ctx: FinancialContext): strin
           : '📋 No category budgets set yet. Go to Stats and set budgets so I can track them for you!';
       }
 
-      const monthlyExpenses = getCurrentMonthTxns(walletTxns).filter(t => t.type === 'expense');
+      const monthlyExpenses = getCurrentMonthTxns(walletTxns).filter(t => isOperationalExpenseTx(t));
       const catTotals: Record<string, number> = {};
       for (const tx of monthlyExpenses) {
         catTotals[tx.category] = (catTotals[tx.category] || 0) + tx.amount;
@@ -720,7 +721,7 @@ export function getSmartResponse(question: string, ctx: FinancialContext): strin
 
     default: {
       // General: provide a quick overview based on real data
-      const today = getTodaySummary(walletTxns);
+      const today = getTodaySummary(walletTxns, ctx.selectedWallet?.id);
       const top = getTopCategories(walletTxns, lang, 2);
       const anomalies = detectAnomalies(walletTxns, lang);
 

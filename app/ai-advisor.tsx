@@ -20,6 +20,7 @@ import { useTransactions } from '@/lib/TransactionContext';
 import { generateFinancialRecommendations, Recommendation } from '@/lib/aiAdvisor';
 import { getSmartResponse, generateSuggestedQuestions, FinancialContext } from '@/lib/smartAdvisor';
 import { getBudgetsForWallet } from '@/lib/budgetStorage';
+import { calculateOperationalCashflow } from '@/lib/financialEngine';
 
 interface ChatMessage {
   id: string;
@@ -68,13 +69,11 @@ export default function AIAdvisorScreen() {
     }
     loadBudgets();
 
-    // 1. Calculate active wallet balance
+    // 1. Calculate active wallet operational performance (unified via financialEngine)
     const walletTxns = selectedWallet
-      ? transactions.filter(t => t.walletId === selectedWallet.id)
+      ? transactions.filter(t => t.walletId === selectedWallet.id || (t.type === 'transfer' && t.toWalletId === selectedWallet.id))
       : transactions;
-    const income = walletTxns.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
-    const expense = walletTxns.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
-    const walletBalance = income - expense;
+    const { income, net: walletBalance } = calculateOperationalCashflow(walletTxns, selectedWallet?.id);
     
     // We can assume health score is based on savings ratio or forecast
     const health = walletBalance > 0 ? Math.min(100, Math.floor((walletBalance / (income || 1)) * 200)) : 30;

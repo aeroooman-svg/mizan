@@ -1,5 +1,6 @@
 import { Transaction, Wallet } from './storage';
 import { formatCurrency } from './categories';
+import { calculateOperationalCashflow, isOperationalExpenseTx } from './financialEngine';
 
 export interface Recommendation {
   id: string;
@@ -23,15 +24,15 @@ export function generateFinancialRecommendations(
   const currentMonth = now.getMonth();
   const currentYear = now.getFullYear();
 
-  // Filter current month transactions
+  // Filter current month transactions for the active wallet
   const monthlyTxns = transactions.filter(t => {
+    const belongsToWallet = t.walletId === wallet.id || (t.type === 'transfer' && t.toWalletId === wallet.id);
+    if (!belongsToWallet) return false;
     const d = new Date(t.date);
     return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
   });
 
-  const income = monthlyTxns.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
-  const expense = monthlyTxns.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
-  const netSavings = income - expense;
+  const { income, expense, net: netSavings } = calculateOperationalCashflow(monthlyTxns, wallet.id);
 
   // 1. General Budget Health Tips
   if (healthScore > 80) {
@@ -84,7 +85,7 @@ export function generateFinancialRecommendations(
 
   // 3. Category analysis (Food/Restaurants vs Grocery)
   const foodExpense = monthlyTxns
-    .filter(t => t.type === 'expense' && t.category === 'food')
+    .filter(t => isOperationalExpenseTx(t) && t.category === 'food')
     .reduce((sum, t) => sum + t.amount, 0);
 
   if (expense > 0 && foodExpense / expense > 0.35) {
