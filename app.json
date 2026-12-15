@@ -19,7 +19,9 @@
       "buildNumber": "1.0.10",
       "infoPlist": {
         "NSCameraUsageDescription": "يحتاج التطبيق لإذن الكاميرا لمسح وقراءة الفواتير الضريبية وإيصالات الشراء.",
-        "NSFaceIDUsageDescription": "يحتاج التطبيق لاستخدام بصمة الوجه لحماية بياناتك المالية وتأمين التطبيق."
+        "NSFaceIDUsageDescription": "يحتاج التطبيق لاستخدام بصمة الوجه لحماية بياناتك المالية وتأمين التطبيق.",
+        "NSMicrophoneUsageDescription": "يحتاج تطبيق ميزان لإذن الميكروفون لتسجيل مصاريفك ودخلك بالصوت.",
+        "NSSpeechRecognitionUsageDescription": "يحتاج تطبيق ميزان لإذن التعرف على الصوت لتحويل كلامك إلى معاملات مالية تلقائياً."
       }
     },
     "android": {
@@ -30,10 +32,10 @@
         "CAMERA",
         "USE_BIOMETRIC",
         "USE_FINGERPRINT",
+        "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS"
       ],
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.FOREGROUND_SERVICE_MICROPHONE"
@@ -67,6 +69,16 @@
       "expo-web-browser",
       "expo-secure-store",
       "expo-asset",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "يحتاج تطبيق ميزان لإذن الميكروفون لتسجيل مصاريفك ودخلك بالصوت.",
+          "speechRecognitionPermission": "يحتاج تطبيق ميزان لإذن التعرف على الصوت لتحويل كلامك إلى معاملات مالية تلقائياً.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
+      ],
       [
         "expo-audio",
         {

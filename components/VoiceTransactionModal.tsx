@@ -49,6 +49,7 @@ export default function VoiceTransactionModal({
   } = useTransactions();
 
   const [isListening, setIsListening] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState('');
   const [parsedData, setParsedData] = useState<ParsedTransaction | null>(null);
   
@@ -115,8 +116,87 @@ export default function VoiceTransactionModal({
     }
   }, [isListening]);
 
-  // Setup Web Speech Recognition with Arabic (Egypt) priority
-  const startSpeechRecognition = () => {
+  // Resolve best speech recognition locale based on language & wallet currency
+  const speechLocale = useMemo(() => {
+    if (!isAr) return 'en-US';
+    const curr = selectedWallet?.currency || '';
+    const map: Record<string, string> = {
+      KWD: 'ar-KW',
+      SAR: 'ar-SA',
+      AED: 'ar-AE',
+      QAR: 'ar-QA',
+      BHD: 'ar-BH',
+      OMR: 'ar-OM',
+      EGP: 'ar-EG',
+    };
+    return map[curr] || 'ar-EG';
+  }, [isAr, selectedWallet?.currency]);
+
+  // Helper to safely access native ExpoSpeechRecognitionModule without crashing in Expo Go
+  const getNativeSpeechModule = () => {
+    if (Platform.OS === 'web') return null;
+    try {
+      const mod = require('expo-speech-recognition');
+      return mod?.ExpoSpeechRecognitionModule || null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Subscribe to native speech recognition events while modal is visible
+  useEffect(() => {
+    if (!visible || Platform.OS === 'web') return;
+    const speechMod = getNativeSpeechModule();
+    if (!speechMod || typeof speechMod.addListener !== 'function') return;
+
+    const startSub = speechMod.addListener('start', () => {
+      setIsListening(true);
+      setSpeechError(null);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    });
+
+    const endSub = speechMod.addListener('end', () => {
+      setIsListening(false);
+    });
+
+    const resultSub = speechMod.addListener('result', (event: any) => {
+      const text = event?.results?.[0]?.transcript || '';
+      if (text) {
+        setTranscript(text);
+        handleTextParse(text);
+      }
+    });
+
+    const errorSub = speechMod.addListener('error', (event: any) => {
+      setIsListening(false);
+      const code = event?.error || '';
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setSpeechError(
+          isAr
+            ? 'يرجى السماح بإذن الميكروفون من إعدادات الهاتف للتسجيل بالصوت.'
+            : 'Please allow microphone permission in device settings to use voice entry.'
+        );
+      } else if (code !== 'no-speech' && code !== 'aborted') {
+        setSpeechError(
+          isAr
+            ? 'تعذّر التقاط الصوت، حاول التحدث بوضوح أو اكتب المعاملة بالأسفل.'
+            : 'Could not recognize speech. Please try again or type below.'
+        );
+      }
+    });
+
+    return () => {
+      startSub?.remove?.();
+      endSub?.remove?.();
+      resultSub?.remove?.();
+      errorSub?.remove?.();
+    };
+  }, [visible, isAr, wallets, customCategories]);
+
+  // Start Speech Recognition (Native Android/iOS via expo-speech-recognition + Web Speech API)
+  const startSpeechRecognition = async () => {
+    setSpeechError(null);
+
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const SpeechRecognition =
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -124,14 +204,13 @@ export default function VoiceTransactionModal({
       if (SpeechRecognition) {
         try {
           const recognition = new SpeechRecognition();
-          // Set to Egyptian Arabic (ar-EG) for best vernacular recognition, or app language
-          recognition.lang = isAr ? 'ar-EG' : 'en-US';
+          recognition.lang = speechLocale;
           recognition.continuous = false;
           recognition.interimResults = true;
 
           recognition.onstart = () => {
             setIsListening(true);
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
           };
 
           recognition.onresult = (event: any) => {
@@ -142,8 +221,14 @@ export default function VoiceTransactionModal({
           };
 
           recognition.onerror = (event: any) => {
-            console.warn('Speech recognition error:', event.error);
             setIsListening(false);
+            if (event?.error === 'not-allowed') {
+              setSpeechError(
+                isAr
+                  ? 'يرجى السماح للمتصفح باستخدام الميكروفون.'
+                  : 'Please allow browser microphone access.'
+              );
+            }
           };
 
           recognition.onend = () => {
@@ -157,19 +242,68 @@ export default function VoiceTransactionModal({
           console.warn('Could not start web speech:', e);
         }
       }
+
+      setSpeechError(
+        isAr
+          ? 'المتصفح الحالي لا يدعم التسجيل الصوتي المباشر، يمكنك الكتابة في المربع بالأسفل.'
+          : 'This browser does not support live voice input. You can type below.'
+      );
+      return;
     }
 
-    // Fallback simulation / native
-    setIsListening(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    // Native Android / iOS via expo-speech-recognition
+    const speechMod = getNativeSpeechModule();
+    if (!speechMod) {
+      setSpeechError(
+        isAr
+          ? 'ميزة الميكروفون متاحة في نسخة التطبيق المثبّتة، يمكنك الكتابة بالأسفل الآن.'
+          : 'Live microphone requires the installed app build. You can type below.'
+      );
+      return;
+    }
+
+    try {
+      const perm = await speechMod.requestPermissionsAsync();
+      if (!perm?.granted) {
+        setSpeechError(
+          isAr
+            ? 'لم يتم منح إذن الميكروفون. فعّله من إعدادات التطبيق للتسجيل بالصوت.'
+            : 'Microphone permission was denied. Enable it in app settings to use voice entry.'
+        );
+        return;
+      }
+
+      speechMod.start({
+        lang: speechLocale,
+        interimResults: true,
+        continuous: false,
+      });
+    } catch (e) {
+      console.warn('Could not start native speech:', e);
+      setIsListening(false);
+      setSpeechError(
+        isAr
+          ? 'تأكد من تفعيل خدمة Google للتعرف على الصوت أو اكتب المعاملة بالأسفل.'
+          : 'Please ensure speech recognition service is enabled, or type below.'
+      );
+    }
   };
 
   const stopSpeechRecognition = () => {
     setIsListening(false);
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch (e) {}
+    if (Platform.OS === 'web') {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch (e) {}
+      }
+    } else {
+      const speechMod = getNativeSpeechModule();
+      if (speechMod && typeof speechMod.stop === 'function') {
+        try {
+          speechMod.stop();
+        } catch (e) {}
+      }
     }
   };
 
@@ -239,6 +373,7 @@ export default function VoiceTransactionModal({
 
   const handleClose = () => {
     stopSpeechRecognition();
+    setSpeechError(null);
     setTranscript('');
     setParsedData(null);
     setAmountStr('');
@@ -359,6 +494,11 @@ export default function VoiceTransactionModal({
                   ? 'اضغط على الميكروفون وتحدث بصوتك'
                   : 'Tap microphone to speak'}
               </Text>
+              {speechError && (
+                <Text style={{ color: '#FBBF24', fontSize: 12, fontFamily: 'Cairo_600SemiBold', textAlign: 'center', marginTop: 6, paddingHorizontal: 12 }}>
+                  ⚠️ {speechError}
+                </Text>
+              )}
             </View>
 
             {/* Transcript / Input text area */}
