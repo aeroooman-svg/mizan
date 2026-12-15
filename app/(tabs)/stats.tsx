@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -29,7 +29,7 @@ import { getJameyas, Jameya, getJameyaTotalNetBalance, isJameyaPayoutTransaction
 import { getDebts, Debt } from '@/lib/debtStorage';
 import { getGoals, SavingsGoal } from '@/lib/goalStorage';
 import { getFinancialPlan, FinancialPlan } from '@/lib/planStorage';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { getAllTags, Tag, parseTransactionTags } from '@/lib/tagStorage';
 import { getExchangeRates, convertAmount } from '@/lib/currencyApi';
 import { BarChartMonthly } from '@/components/stats/BarChartMonthly';
@@ -391,31 +391,36 @@ export default function StatsScreen() {
   const [netWorthChartRange, setNetWorthChartRange] = useState<'1M' | '3M' | 'ALL'>('1M');
   const netWorthChartScrollRef = React.useRef<ScrollView>(null);
 
-  useEffect(() => {
-    async function loadExtraAssets() {
-      try {
-        const [jData, dData, gData, pData] = await Promise.all([
-          getJameyas(),
-          getDebts(),
-          getGoals(),
-          getFinancialPlan(selectedWallet?.id),
-        ]);
-        setWalletPlan(pData);
-        if (selectedWallet) {
-          setJameyaList(jData.filter(j => j.walletId === selectedWallet.id));
-          setDebtList(dData.filter(d => d.walletId === selectedWallet.id));
-          setGoalList(gData.filter(g => g.walletId === selectedWallet.id));
-        } else {
-          setJameyaList(jData);
-          setDebtList(dData);
-          setGoalList(gData);
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+      async function loadExtraAssets() {
+        try {
+          const [jData, dData, gData, pData] = await Promise.all([
+            getJameyas(),
+            getDebts(),
+            getGoals(),
+            getFinancialPlan(selectedWallet?.id),
+          ]);
+          if (!isMounted) return;
+          setWalletPlan(pData);
+          if (selectedWallet) {
+            setJameyaList(jData.filter(j => j.walletId === selectedWallet.id));
+            setDebtList(dData.filter(d => d.walletId === selectedWallet.id));
+            setGoalList(gData.filter(g => g.walletId === selectedWallet.id));
+          } else {
+            setJameyaList(jData);
+            setDebtList(dData);
+            setGoalList(gData);
+          }
+        } catch (e) {
+          console.error('Error loading extra assets in stats:', e);
         }
-      } catch (e) {
-        console.error('Error loading extra assets in stats:', e);
       }
-    }
-    loadExtraAssets();
-  }, [selectedWallet, walletTransactions.length]);
+      loadExtraAssets();
+      return () => { isMounted = false; };
+    }, [selectedWallet, walletTransactions.length])
+  );
 
   const totalJameyaSavings = useMemo(() => {
     return getJameyaTotalNetBalance(jameyaList);

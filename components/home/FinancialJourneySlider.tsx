@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -9,7 +9,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle } from 'react-native-svg';
 import Colors from '@/constants/colors';
@@ -80,28 +80,30 @@ export default function FinancialJourneySlider({
 
   const [jameyaItems, setJameyaItems] = useState<Jameya[]>([]);
 
-  useEffect(() => {
-    let isMounted = true;
-    getRecurringTransactions().then((items) => {
-      if (isMounted) {
-        if (selectedWalletId) {
-          setRecurringItems(items.filter(i => i.walletId === selectedWalletId || i.toWalletId === selectedWalletId));
-        } else {
-          setRecurringItems(items);
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+      getRecurringTransactions().then((items) => {
+        if (isMounted) {
+          if (selectedWalletId) {
+            setRecurringItems(items.filter(i => i.walletId === selectedWalletId || i.toWalletId === selectedWalletId));
+          } else {
+            setRecurringItems(items);
+          }
         }
-      }
-    });
-    getJameyas().then((list) => {
-      if (isMounted) {
-        if (selectedWalletId) {
-          setJameyaItems(list.filter(j => j.walletId === selectedWalletId));
-        } else {
-          setJameyaItems(list);
+      });
+      getJameyas().then((list) => {
+        if (isMounted) {
+          if (selectedWalletId) {
+            setJameyaItems(list.filter(j => j.walletId === selectedWalletId));
+          } else {
+            setJameyaItems(list);
+          }
         }
-      }
-    });
-    return () => { isMounted = false; };
-  }, [selectedWalletId, walletTransactions]);
+      });
+      return () => { isMounted = false; };
+    }, [selectedWalletId, walletTransactions])
+  );
 
   const pulseStats = useMemo(() => {
     const now = new Date();
