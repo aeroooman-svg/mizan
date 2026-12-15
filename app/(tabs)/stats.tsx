@@ -500,6 +500,78 @@ export default function StatsScreen() {
   const activeAllTimeIncome = netWorthScope === 'all' ? consolidatedAllTimeIncome : allTimeIncome;
   const activeAllTimeExpense = netWorthScope === 'all' ? consolidatedAllTimeExpense : allTimeExpense;
 
+  // Unified operational vs capital-movement breakdown for Net Worth modal (matches Stats Yearly & Executive PDF)
+  const activeSolvencyBreakdown = useMemo(() => {
+    let operationalIncome = 0;
+    let operationalOutflow = 0;
+    let roscaNetFlow = 0; // received - paid (cash effect on wallet)
+    let loansNetFlow = 0; // collected - given (cash effect on wallet)
+
+    const includedIds = new Set(includedWallets.map(w => w.id));
+    const sourceTxns = netWorthScope === 'all' ? (transactions || []) : walletTransactions;
+
+    const toTarget = (amt: number, walletId: string) => {
+      if (netWorthScope !== 'all') {
+        if (selectedWallet && walletId !== selectedWallet.id) {
+          const fromW = wallets.find(w => w.id === walletId);
+          const fromCurr = fromW ? fromW.currency : selectedWallet.currency;
+          return Object.keys(rates).length > 0 ? convertAmount(amt, fromCurr, selectedWallet.currency, rates) : amt;
+        }
+        return amt;
+      }
+      const fromW = wallets.find(w => w.id === walletId);
+      const fromCurr = fromW ? fromW.currency : targetCurrency;
+      return Object.keys(rates).length > 0 ? convertAmount(amt, fromCurr, targetCurrency, rates) : amt;
+    };
+
+    for (const t of sourceTxns) {
+      if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') continue;
+
+      if (netWorthScope === 'all') {
+        if (t.type === 'income' && includedIds.has(t.walletId)) {
+          const v = toTarget(t.amount, t.walletId);
+          if (isJameyaPayoutTransaction(t)) roscaNetFlow += v;
+          else if (t.category === 'debt_loan') loansNetFlow += v;
+          else operationalIncome += v;
+        } else if (t.type === 'expense' && includedIds.has(t.walletId)) {
+          const v = toTarget(t.amount, t.walletId);
+          if (t.category === 'jameya_savings') roscaNetFlow -= v;
+          else if (t.category === 'debt_loan') loansNetFlow -= v;
+          else operationalOutflow += v;
+        } else if (t.type === 'transfer') {
+          if (t.toWalletId && includedIds.has(t.toWalletId) && !includedIds.has(t.walletId)) {
+            operationalIncome += toTarget(t.amount, t.walletId);
+          } else if (includedIds.has(t.walletId) && (!t.toWalletId || !includedIds.has(t.toWalletId))) {
+            operationalOutflow += toTarget(t.amount, t.walletId);
+          }
+        }
+      } else {
+        if (t.type === 'income') {
+          if (isJameyaPayoutTransaction(t)) roscaNetFlow += t.amount;
+          else if (t.category === 'debt_loan') loansNetFlow += t.amount;
+          else operationalIncome += t.amount;
+        } else if (t.type === 'expense') {
+          if (t.category === 'jameya_savings') roscaNetFlow -= t.amount;
+          else if (t.category === 'debt_loan') loansNetFlow -= t.amount;
+          else operationalOutflow += t.amount;
+        } else if (t.type === 'transfer') {
+          if (selectedWallet && t.toWalletId === selectedWallet.id) {
+            operationalIncome += toTarget(t.amount, t.walletId);
+          } else if (!selectedWallet || t.walletId === selectedWallet.id) {
+            operationalOutflow += t.amount;
+          }
+        }
+      }
+    }
+
+    return {
+      operationalIncome,
+      operationalOutflow,
+      roscaNetFlow,
+      loansNetFlow,
+    };
+  }, [netWorthScope, includedWallets, transactions, walletTransactions, selectedWallet, wallets, rates, targetCurrency]);
+
   const realNetWorthPoints = useMemo(() => {
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
     const isCurrent = currentMonth === now.getMonth() && currentYear === now.getFullYear();
@@ -2154,21 +2226,43 @@ export default function StatsScreen() {
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
                     <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.income, flex: 1, paddingEnd: 8 }}>
-                      {loc('إجمالي التدفقات الداخلة (شامل الجمعيات والسلفيات)', 'Total Cash Inflows (Incl. ROSCA & Loans)', 'ആകെ വരവ് (ചിട്ടി & കടം ഉൾപ്പെടെ)')}
+                      {loc('الدخل التشغيلي (موحد)', 'Operational Income', 'പ്രവർത്തന വരുമാനം')}
                     </Text>
                     <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: colors.income }}>
-                      +{formatCurrency(activeAllTimeIncome)} {currencySymbol}
+                      +{formatCurrency(activeSolvencyBreakdown.operationalIncome)} {currencySymbol}
                     </Text>
                   </View>
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
                     <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.expense, flex: 1, paddingEnd: 8 }}>
-                      {loc('إجمالي التدفقات الخارجة (شامل الجمعيات والتحويلات)', 'Total Cash Outflows (Incl. ROSCA & Transfers)', 'ആകെ ചെലവ് (ചിട്ടി & കൈമാറ്റം ഉൾപ്പെടെ)')}
+                      {loc('المصاريف والتحويلات (موحد)', 'Expenses & Transfers', 'ചെലവുകളും കൈമാറ്റങ്ങളും')}
                     </Text>
                     <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: colors.expense }}>
-                      -{formatCurrency(activeAllTimeExpense)} {currencySymbol}
+                      -{formatCurrency(activeSolvencyBreakdown.operationalOutflow)} {currencySymbol}
                     </Text>
                   </View>
+
+                  {Math.abs(activeSolvencyBreakdown.roscaNetFlow) > 0.0005 && (
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
+                      <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary, flex: 1, paddingEnd: 8 }}>
+                        {loc('صافي حركة الجمعيات (المقبوض − المدفوع)', 'ROSCA Cash Flow (Received − Paid)', 'ചിട്ടി പണമിടപാട്')}
+                      </Text>
+                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: activeSolvencyBreakdown.roscaNetFlow >= 0 ? colors.income : colors.expense }}>
+                        {activeSolvencyBreakdown.roscaNetFlow >= 0 ? '+' : '-'}{formatCurrency(Math.abs(activeSolvencyBreakdown.roscaNetFlow))} {currencySymbol}
+                      </Text>
+                    </View>
+                  )}
+
+                  {Math.abs(activeSolvencyBreakdown.loansNetFlow) > 0.0005 && (
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
+                      <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary, flex: 1, paddingEnd: 8 }}>
+                        {loc('صافي حركة السلفيات والديون', 'Loans Cash Flow (Collected − Given)', 'കടം പണമിടപാട്')}
+                      </Text>
+                      <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: activeSolvencyBreakdown.loansNetFlow >= 0 ? colors.income : colors.expense }}>
+                        {activeSolvencyBreakdown.loansNetFlow >= 0 ? '+' : '-'}{formatCurrency(Math.abs(activeSolvencyBreakdown.loansNetFlow))} {currencySymbol}
+                      </Text>
+                    </View>
+                  )}
 
                   {/* Calculated Cash Bank Balance Row */}
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.borderLight, backgroundColor: theme === 'dark' ? '#1E293B50' : '#F1F5F9', paddingHorizontal: 8, borderRadius: 8 }}>

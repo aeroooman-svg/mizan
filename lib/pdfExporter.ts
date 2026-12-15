@@ -136,10 +136,10 @@ function buildWebActionBarHtml(title: string, fileSlug: string, isAr: boolean): 
           document.body.classList.add('pdf-capture-mode');
 
           var opt = {
-            margin: [8, 8, 8, 8],
+            margin: [6, 6, 6, 6],
             filename: ${JSON.stringify(safeFilename)},
             image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: { scale: 2, useCORS: true, windowWidth: 860 },
+            html2canvas: { scale: 2, useCORS: true, windowWidth: 740, scrollX: 0, scrollY: 0 },
             jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
             pagebreak: { mode: ['css', 'legacy'] }
           };
@@ -360,8 +360,8 @@ function buildCategoryDonutSvg(
     <svg width="180" height="180" viewBox="0 0 180 180" style="display:block;flex-shrink:0;">
       <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#F1F5F9" stroke-width="24" />
       ${rings}
-      <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="10" font-weight="600" fill="#64748B">${isAr ? 'إجمالي الصرف' : 'Total Spent'}</text>
-      <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="13" font-weight="800" fill="#0F172A">${formatCurrency(data.totalExpense, language)}</text>
+      <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="10" font-weight="600" fill="#64748B">${isAr ? 'مصاريف الفئات' : 'Category Spend'}</text>
+      <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="13" font-weight="800" fill="#0F172A">${formatCurrency(data.pureExpense, language)}</text>
       <text x="${cx}" y="${cy + 27}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D7C66">${escapeHtml(data.currency)}</text>
     </svg>
   `;
@@ -423,8 +423,10 @@ const SHARED_BASE_CSS = `
   .web-btn-share { background: #3B82F6; color: #FFFFFF; }
   .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .donut-wrap { display: flex; align-items: center; gap: 22px; margin-bottom: 18px; }
+  .pdf-capture-mode { background: #FFFFFF !important; }
+  .pdf-capture-mode #mizan-report-root { width: 720px !important; max-width: 720px !important; margin: 0 !important; }
   .pdf-capture-mode .report-page,
-  .pdf-capture-mode .register-container { width: 790px !important; max-width: 790px !important; margin: 0 auto !important; box-shadow: none !important; border: none !important; padding: 10px 14px !important; }
+  .pdf-capture-mode .register-container { width: 720px !important; max-width: 720px !important; margin: 0 !important; box-shadow: none !important; border: none !important; padding: 10px 12px !important; }
   .pdf-capture-mode .section-box { padding: 12px 14px !important; margin-bottom: 12px !important; }
   .pdf-capture-mode .section-sub { margin-bottom: 10px !important; }
   .pdf-capture-mode .data-table th,
@@ -975,13 +977,14 @@ export async function exportTransactionRegisterPDF(
     ? 'كشف المعاملات التفصيلي (سجل الحساب)'
     : 'Comprehensive Transaction Register';
 
-  // Raw cash totals for bank-style statement
+  // Gross cash totals (excluding internal ATM cash withdrawals)
   const grossIn = data.sortedTransactions
-    .filter((t) => t.type === 'income' || (t.type === 'transfer' && t.toWalletId === wallet.id))
+    .filter((t) => !t.isAtmWithdrawal && t.category !== 'atm_withdrawal' && (t.type === 'income' || (t.type === 'transfer' && t.toWalletId === wallet.id)))
     .reduce((s, t) => s + t.amount, 0);
   const grossOut = data.sortedTransactions
-    .filter((t) => t.type === 'expense' || (t.type === 'transfer' && t.walletId === wallet.id))
+    .filter((t) => !t.isAtmWithdrawal && t.category !== 'atm_withdrawal' && (t.type === 'expense' || (t.type === 'transfer' && t.walletId === wallet.id)))
     .reduce((s, t) => s + t.amount, 0);
+  const hasCapitalMoves = Math.abs(grossIn - data.totalIncome) > 0.005 || Math.abs(grossOut - data.totalExpense) > 0.005;
 
   const txRowsHtml = data.sortedTransactions.slice(0, 600).map((t, idx) => {
     const isInc = t.type === 'income';
@@ -1095,12 +1098,14 @@ export async function exportTransactionRegisterPDF(
               <div class="meta-val">${escapeHtml(data.startDateStr)} - ${escapeHtml(data.endDateStr)}</div>
             </div>
             <div class="meta-box">
-              <div class="meta-label">${isAr ? 'إجمالي الوارد' : 'Total Inflow'}</div>
-              <div class="meta-val" style="color:#6EE7B7;">+${formatCurrency(grossIn, language)} ${escapeHtml(sym)}</div>
+              <div class="meta-label">${isAr ? 'الدخل التشغيلي' : 'Operational Inflow'}</div>
+              <div class="meta-val" style="color:#6EE7B7;">+${formatCurrency(data.totalIncome, language)} ${escapeHtml(sym)}</div>
+              ${hasCapitalMoves ? `<div style="font-size:9.5px;color:#94A3B8;margin-top:2px;">${isAr ? 'شامل الجمعيات/السلفيات:' : 'Incl. ROSCA/Loans:'} +${formatCurrency(grossIn, language)}</div>` : ''}
             </div>
             <div class="meta-box">
-              <div class="meta-label">${isAr ? 'إجمالي الصادر' : 'Total Outflow'}</div>
-              <div class="meta-val" style="color:#FCA5A5;">-${formatCurrency(grossOut, language)} ${escapeHtml(sym)}</div>
+              <div class="meta-label">${isAr ? 'المصروف والتحويلات' : 'Operational Outflow'}</div>
+              <div class="meta-val" style="color:#FCA5A5;">-${formatCurrency(data.totalExpense, language)} ${escapeHtml(sym)}</div>
+              ${hasCapitalMoves ? `<div style="font-size:9.5px;color:#94A3B8;margin-top:2px;">${isAr ? 'شامل الجمعيات/السلفيات:' : 'Incl. ROSCA/Loans:'} -${formatCurrency(grossOut, language)}</div>` : ''}
             </div>
           </div>
         </div>
