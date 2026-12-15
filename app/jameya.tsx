@@ -60,6 +60,7 @@ export default function JameyaScreen() {
   const [singleShareAmount, setSingleShareAmount] = useState('');
   const [sharesCount, setSharesCount] = useState('1');
   const [totalMonths, setTotalMonths] = useState('10');
+  const [paidMonthsInput, setPaidMonthsInput] = useState('0');
   const [startMonth, setStartMonth] = useState(new Date().toISOString().substring(0, 7));
   const [walletId, setWalletId] = useState(selectedWallet?.id || wallets[0]?.id || '');
   const [payoutMonthsInputs, setPayoutMonthsInputs] = useState<string[]>(['1']);
@@ -170,6 +171,7 @@ interface JameyaMetrics {
       setSharesCount(String(item.sharesCount || 1));
       setSingleShareAmount(String(item.singleShareAmount || (item.monthlyAmount / (item.sharesCount || 1))));
       setTotalMonths(String(item.totalMonths));
+      setPaidMonthsInput(String(item.paidMonthsCount || 0));
       setStartMonth(item.startMonth);
       setWalletId(item.walletId);
       const months = item.payoutMonths && item.payoutMonths.length > 0
@@ -182,6 +184,7 @@ interface JameyaMetrics {
       setSharesCount('1');
       setSingleShareAmount('');
       setTotalMonths('10');
+      setPaidMonthsInput('0');
       setStartMonth(new Date().toISOString().substring(0, 7));
       setWalletId(selectedWallet?.id || wallets[0]?.id || '');
       setPayoutMonthsInputs(['1']);
@@ -218,6 +221,8 @@ interface JameyaMetrics {
       return;
     }
 
+    const parsedPaidMonths = Math.max(0, Math.min(months, parseInt(paidMonthsInput, 10) || 0));
+
     try {
       setIsSubmitting(true);
       await saveJameya({
@@ -231,7 +236,7 @@ interface JameyaMetrics {
         payoutMonths: parsedPayoutMonths,
         receivedPayoutMonths: editingJameya?.receivedPayoutMonths || [],
         startMonth: startMonth || new Date().toISOString().substring(0, 7),
-        paidMonthsCount: editingJameya ? editingJameya.paidMonthsCount : 0,
+        paidMonthsCount: parsedPaidMonths,
         isPayoutReceived: editingJameya ? editingJameya.isPayoutReceived : false,
         walletId: walletId || wallets[0]?.id || '',
       });
@@ -777,20 +782,43 @@ interface JameyaMetrics {
                 </View>
               </View>
 
-              {/* Total Months Duration */}
-              <View style={styles.inputGroup}>
-                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                  {isAr ? 'مدة الجمعية (إجمالي عدد الأشهر)' : 'Circle Duration (Total Months)'} *
-                </Text>
-                <TextInput
-                  value={totalMonths}
-                  onChangeText={setTotalMonths}
-                  placeholder="10"
-                  placeholderTextColor={colors.textTertiary}
-                  keyboardType="numeric"
-                  style={[styles.textInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
-                />
+              {/* Total Months Duration & Paid Months Count */}
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
+                    {isAr ? 'مدة الجمعية (الأشهر)' : 'Total Months'} *
+                  </Text>
+                  <TextInput
+                    value={totalMonths}
+                    onChangeText={setTotalMonths}
+                    placeholder="10"
+                    placeholderTextColor={colors.textTertiary}
+                    keyboardType="numeric"
+                    style={[styles.textInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
+                  />
+                </View>
+
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
+                    {isAr ? 'الشهور المدفوعة' : 'Paid Months'}
+                  </Text>
+                  <TextInput
+                    value={paidMonthsInput}
+                    onChangeText={setPaidMonthsInput}
+                    placeholder="0"
+                    placeholderTextColor={colors.textTertiary}
+                    keyboardType="numeric"
+                    style={[styles.textInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
+                  />
+                </View>
               </View>
+              {editingJameya && (
+                <Text style={{ fontFamily: 'Cairo_400Regular', fontSize: 11, color: colors.textTertiary, marginTop: -8, marginBottom: 10 }}>
+                  {isAr
+                    ? '💡 تعديل الشهور المدفوعة هنا يحدّث عدّاد الجمعية وصافي أصولها بدون خصم جديد من رصيد المحفظة.'
+                    : '💡 Adjusting paid months updates circle progress & net asset without adding a duplicate wallet expense.'}
+                </Text>
+              )}
 
               {/* Target Payout Month(s) */}
               <View style={styles.inputGroup}>
