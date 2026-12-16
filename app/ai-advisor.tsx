@@ -16,6 +16,7 @@ import {
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/lib/ThemeContext';
 import { useLanguage } from '@/lib/LanguageContext';
 import { useTransactions } from '@/lib/TransactionContext';
@@ -38,7 +39,17 @@ export default function AIAdvisorScreen() {
   const { colors, theme } = useTheme();
   const styles = useMemo(() => getStyles(colors), [colors]);
   const { language, t } = useLanguage();
-  const { transactions, wallets, selectedWallet, totalIncome, totalExpense, balance, currencySymbol } = useTransactions();
+  const { transactions, wallets, selectedWallet, totalIncome, totalExpense, allTimeIncome, allTimeExpense, getWalletTotalBalance, currencySymbol } = useTransactions();
+
+  // Real available wallet cash balance (NOT this month's net delta!)
+  const realCashBalance = useMemo(() => {
+    if (selectedWallet) {
+      return getWalletTotalBalance(selectedWallet.id);
+    }
+    return allTimeIncome - allTimeExpense;
+  }, [selectedWallet, getWalletTotalBalance, allTimeIncome, allTimeExpense]);
+
+  const chatStorageKey = `@mizan_ai_chat_v1_${selectedWallet?.id || 'all'}`;
   
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -62,10 +73,28 @@ export default function AIAdvisorScreen() {
     budgets,
     totalIncome,
     totalExpense,
-    balance,
+    balance: realCashBalance,
     currencySymbol,
     language: language as 'ar' | 'en',
   });
+
+  const getInitialWelcomeMessage = (): ChatMessage => ({
+    id: 'init',
+    role: 'assistant',
+    text: language === 'ar'
+      ? `مرحباً بك! أنا مستشارك المالي الذكي 🤖. لقد قمت بتحليل محفظتك ونفقاتك الأخيرة، وجاهز للإجابة على أي استفسارات تخص ميزانيتك، أو تقديم خطط توفير مخصصة. كيف يمكنني مساعدتك اليوم؟`
+      : `Hello! I am your AI Financial Advisor 🤖. I have analyzed your wallets and recent transactions and I am ready to help you plan your savings, cut expenses, or answer budget questions. How can I help you today?`,
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  });
+
+  const handleClearChat = async () => {
+    Haptics.selectionAsync().catch(() => {});
+    const initial = [getInitialWelcomeMessage()];
+    setChatMessages(initial);
+    try {
+      await AsyncStorage.removeItem(chatStorageKey);
+    } catch {}
+  };
 
   // Load recommendations, budgets, and initial chat message on mount
   useEffect(() => {
@@ -96,18 +125,22 @@ export default function AIAdvisorScreen() {
     const ctx = buildContext();
     setSuggestedQuestions(generateSuggestedQuestions(ctx));
 
-    // Initial message
-    setChatMessages([
-      {
-        id: 'init',
-        role: 'assistant',
-        text: language === 'ar'
-          ? `مرحباً بك! أنا مستشارك المالي الذكي 🤖. لقد قمت بتحليل محفظتك ونفقاتك الأخيرة، وجاهز للإجابة على أي استفسارات تخص ميزانيتك، أو تقديم خطط توفير مخصصة. كيف يمكنني مساعدتك اليوم؟`
-          : `Hello! I am your AI Financial Advisor 🤖. I have analyzed your wallets and recent transactions and I am ready to help you plan your savings, cut expenses, or answer budget questions. How can I help you today?`,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      }
-    ]);
-  }, [selectedWallet, transactions, language]);
+    // Load persisted chat history for this wallet (or initialize welcome message)
+    async function loadPersistedChat() {
+      try {
+        const saved = await AsyncStorage.getItem(chatStorageKey);
+        if (saved) {
+          const parsed: ChatMessage[] = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setChatMessages(parsed);
+            return;
+          }
+        }
+      } catch {}
+      setChatMessages([getInitialWelcomeMessage()]);
+    }
+    loadPersistedChat();
+  }, [selectedWallet, transactions, language, chatStorageKey]);
 
   const handleSendMessage = async (textToSend?: string, forceOffline: boolean = false) => {
     const messageText = (textToSend || chatInput).trim();
@@ -151,7 +184,7 @@ export default function AIAdvisorScreen() {
           language: (language === 'ar' ? 'ar' : 'en'),
           transactions,
           selectedWallet,
-          cashBalance: balance,
+          cashBalance: realCashBalance,
           budgets,
           history: historySnapshot,
         });
@@ -178,7 +211,11 @@ export default function AIAdvisorScreen() {
         source,
       };
 
-      setChatMessages((prev) => [...prev, botMsg]);
+      setChatMessages((prev) => {
+        const next = [...prev, botMsg].slice(-30);
+        AsyncStorage.setItem(chatStorageKey, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch (e) {
       console.error('AI response error:', e);
@@ -291,7 +328,13 @@ export default function AIAdvisorScreen() {
             }
           </Text>
         </View>
-        <View style={{ width: 44 }} />
+        {activeTab === 'chat' && chatMessages.length > 1 ? (
+          <Pressable onPress={handleClearChat} style={styles.backBtn} hitSlop={10}>
+            <Ionicons name="trash-outline" size={20} color={colors.textSecondary} />
+          </Pressable>
+        ) : (
+          <View style={{ width: 44 }} />
+        )}
       </View>
 
       {/* Tabs */}

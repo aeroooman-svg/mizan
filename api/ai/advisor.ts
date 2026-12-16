@@ -180,25 +180,32 @@ export default async function handler(req: any, res: any) {
 
     for (const model of GEMINI_MODELS) {
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const geminiResponse = await fetch(geminiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 650,
-          },
-        }),
-      });
+      const callModel = (withThinkingBudget: boolean) =>
+        fetch(geminiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 500,
+              ...(withThinkingBudget ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
+          }),
+        });
+
+      let geminiResponse = await callModel(true);
+      // If a model does not accept thinkingConfig, retry cleanly without it
+      if (geminiResponse.status === 400) {
+        geminiResponse = await callModel(false);
+      }
 
       if (!geminiResponse.ok) {
         lastStatus = geminiResponse.status;
         const errText = await geminiResponse.text().catch(() => '');
         lastErrDetail = `${model} HTTP ${geminiResponse.status}: ${errText.slice(0, 180)}`;
         console.error('Gemini API error:', lastErrDetail);
-        // If model not found or unavailable, try next model
         if (geminiResponse.status === 404 || geminiResponse.status === 429 || geminiResponse.status === 503) {
           continue;
         }
