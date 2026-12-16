@@ -10,6 +10,8 @@ import {
   Platform,
   ActivityIndicator,
   FlatList,
+  Modal,
+  Alert,
 } from 'react-native';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -21,12 +23,15 @@ import { generateFinancialRecommendations, Recommendation } from '@/lib/aiAdviso
 import { getSmartResponse, generateSuggestedQuestions, FinancialContext } from '@/lib/smartAdvisor';
 import { getBudgetsForWallet } from '@/lib/budgetStorage';
 import { calculateOperationalCashflow } from '@/lib/financialEngine';
+import { askGeminiAdvisor } from '@/lib/geminiAdvisorClient';
+import { getAiQuotaStatus, consumeAiQuota, AiQuotaStatus, FREE_MONTHLY_AI_LIMIT, PLUS_MONTHLY_AI_LIMIT } from '@/lib/aiQuota';
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   time: string;
+  source?: 'gemini' | 'offline';
 }
 
 export default function AIAdvisorScreen() {
@@ -42,6 +47,9 @@ export default function AIAdvisorScreen() {
   const [activeTab, setActiveTab] = useState<'tips' | 'chat'>('tips');
   const [budgets, setBudgets] = useState<Record<string, number>>({});
   const [suggestedQuestions, setSuggestedQuestions] = useState<{ textAr: string; textEn: string }[]>([]);
+  const [quota, setQuota] = useState<AiQuotaStatus | null>(null);
+  const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
+  const [pendingOfflineQuestion, setPendingOfflineQuestion] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList>(null);
 
@@ -60,14 +68,16 @@ export default function AIAdvisorScreen() {
 
   // Load recommendations, budgets, and initial chat message on mount
   useEffect(() => {
-    // Load budgets
-    async function loadBudgets() {
+    // Load budgets & AI quota
+    async function loadBudgetsAndQuota() {
       if (selectedWallet) {
         const b = await getBudgetsForWallet(selectedWallet.id);
         setBudgets(b);
       }
+      const q = await getAiQuotaStatus();
+      setQuota(q);
     }
-    loadBudgets();
+    loadBudgetsAndQuota();
 
     // 1. Calculate active wallet operational performance (unified via financialEngine)
     const walletTxns = selectedWallet
@@ -98,34 +108,77 @@ export default function AIAdvisorScreen() {
     ]);
   }, [selectedWallet, transactions, language]);
 
-  const handleSendMessage = async (textToSend?: string) => {
-    const messageText = textToSend || chatInput;
-    if (!messageText.trim()) return;
+  const handleSendMessage = async (textToSend?: string, forceOffline: boolean = false) => {
+    const messageText = (textToSend || chatInput).trim();
+    if (!messageText) return;
+
+    // Check monthly Gemini AI quota before calling Gemini
+    const currentQuota = await getAiQuotaStatus();
+    setQuota(currentQuota);
+
+    if (!forceOffline && currentQuota.isExhausted) {
+      setPendingOfflineQuestion(messageText);
+      setUpgradeModalVisible(true);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: Math.random().toString(),
       role: 'user',
-      text: messageText.trim(),
+      text: messageText,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
+
+    const historySnapshot = chatMessages
+      .filter((m) => m.id !== 'init')
+      .slice(-6)
+      .map((m) => ({ role: m.role, text: m.text }));
 
     setChatMessages((prev) => [...prev, userMsg]);
     setChatInput('');
     setBotLoading(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
     try {
-      const answer = getSmartResponse(messageText, buildContext());
+      let answer = '';
+      let source: 'gemini' | 'offline' = 'offline';
+
+      if (!forceOffline) {
+        const geminiRes = await askGeminiAdvisor({
+          question: messageText,
+          language: (language === 'ar' ? 'ar' : 'en'),
+          transactions,
+          selectedWallet,
+          cashBalance: balance,
+          budgets,
+          history: historySnapshot,
+        });
+
+        if (geminiRes.ok && geminiRes.reply) {
+          answer = geminiRes.reply;
+          source = 'gemini';
+          const updatedQuota = await consumeAiQuota();
+          setQuota(updatedQuota);
+        }
+      }
+
+      if (!answer) {
+        // Graceful offline fallback (does NOT consume monthly Gemini quota)
+        answer = getSmartResponse(messageText, buildContext());
+        source = 'offline';
+      }
 
       const botMsg: ChatMessage = {
         id: Math.random().toString(),
         role: 'assistant',
         text: answer,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        source,
       };
 
       setChatMessages((prev) => [...prev, botMsg]);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch (e) {
       console.error('AI response error:', e);
     } finally {
@@ -194,7 +247,16 @@ export default function AIAdvisorScreen() {
           ]}>
             {item.text}
           </Text>
-          <Text style={styles.chatTime}>{item.time}</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, gap: 8 }}>
+            {isBot && item.source ? (
+              <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 9, color: item.source === 'gemini' ? '#10B981' : colors.textTertiary }}>
+                {item.source === 'gemini'
+                  ? '✨ Gemini AI'
+                  : (language === 'ar' ? '⚡ تحليل محلي' : '⚡ Offline Smart')}
+              </Text>
+            ) : <View />}
+            <Text style={styles.chatTime}>{item.time}</Text>
+          </View>
         </View>
       </View>
     );
@@ -280,6 +342,51 @@ export default function AIAdvisorScreen() {
         />
       ) : (
         <View style={styles.chatSection}>
+          {/* Monthly Gemini AI Quota Bar */}
+          {quota && (
+            <Pressable
+              onPress={() => setUpgradeModalVisible(true)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginHorizontal: 16,
+                marginTop: 10,
+                marginBottom: 4,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 12,
+                backgroundColor: quota.isExhausted ? '#EF444418' : colors.surface,
+                borderWidth: 1,
+                borderColor: quota.isExhausted ? '#EF444455' : colors.border,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons
+                  name={quota.tier === 'plus' ? 'diamond' : 'sparkles'}
+                  size={15}
+                  color={quota.isExhausted ? '#EF4444' : '#10B981'}
+                />
+                <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11.5, color: quota.isExhausted ? '#EF4444' : colors.text }}>
+                  {quota.tier === 'plus'
+                    ? (language === 'ar' ? `ميزان Plus • متبقي ${quota.remaining} رسالة` : `Mizan Plus • ${quota.remaining} left`)
+                    : quota.isExhausted
+                    ? (language === 'ar' ? 'انتهى رصيدك المجاني هذا الشهر (0 / 10)' : 'Free monthly limit reached (0 / 10)')
+                    : (language === 'ar'
+                        ? `رصيد Gemini المجاني: ${quota.remaining} / ${quota.limit} هذا الشهر`
+                        : `Free Gemini AI: ${quota.remaining} / ${quota.limit} left this month`)}
+                </Text>
+              </View>
+              {quota.tier !== 'plus' && (
+                <View style={{ backgroundColor: '#10B98122', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 }}>
+                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 10, color: '#10B981' }}>
+                    {language === 'ar' ? 'ترقية Plus' : 'Upgrade'}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+          )}
+
           {/* Suggested Questions */}
           {chatMessages.length <= 1 && suggestedQuestions.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.suggestionsRow} contentContainerStyle={styles.suggestionsContent}>
@@ -339,6 +446,85 @@ export default function AIAdvisorScreen() {
           </View>
         </View>
       )}
+
+      {/* Mizan Plus Upgrade / Quota Paywall Modal */}
+      <Modal
+        visible={upgradeModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUpgradeModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: colors.surface, borderRadius: 22, padding: 20, borderWidth: 1, borderColor: colors.border, gap: 12 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="diamond" size={22} color="#10B981" />
+                <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 17, color: colors.text }}>
+                  {language === 'ar' ? 'ميزان Plus (Mizan Plus)' : 'Upgrade to Mizan Plus'}
+                </Text>
+              </View>
+              <Pressable onPress={() => setUpgradeModalVisible(false)} hitSlop={12}>
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 13, color: colors.textSecondary, lineHeight: 20 }}>
+              {quota?.isExhausted
+                ? (language === 'ar'
+                    ? `استخدمت جميع رسائل Gemini AI المجانية لهذا الشهر (${FREE_MONTHLY_AI_LIMIT}/${FREE_MONTHLY_AI_LIMIT}). اشترك في ميزان Plus للحصول على ${PLUS_MONTHLY_AI_LIMIT} استشارة ذكية شهرياً وميزات احترافية:`
+                    : `You used all ${FREE_MONTHLY_AI_LIMIT} free Gemini AI questions this month. Upgrade to Mizan Plus for ${PLUS_MONTHLY_AI_LIMIT} monthly AI consultations and pro features:`)
+                : (language === 'ar'
+                    ? `احصل على ${PLUS_MONTHLY_AI_LIMIT} استشارة شهرية مع مستشار Gemini AI الذكي، مسح الفواتير بالذكاء الاصطناعي، ومحافظ وجمعيات غير محدودة.`
+                    : `Unlock ${PLUS_MONTHLY_AI_LIMIT} monthly Gemini AI consultations, AI receipt scanning, and unlimited wallets & ROSCA circles.`)}
+            </Text>
+
+            <View style={{ backgroundColor: colors.background, borderRadius: 14, padding: 12, gap: 6, borderWidth: 1, borderColor: colors.border }}>
+              <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.text }}>
+                ✅ {language === 'ar' ? `${PLUS_MONTHLY_AI_LIMIT} سؤال شهري مع مستشار Gemini AI` : `${PLUS_MONTHLY_AI_LIMIT} Gemini AI advisor questions / month`}
+              </Text>
+              <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.text }}>
+                ✅ {language === 'ar' ? 'تحليل استباقي للميزانية وتنبيهات قبل تجاوز الحد' : 'Proactive budget alerts & monthly AI digest'}
+              </Text>
+              <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.text }}>
+                ✅ {language === 'ar' ? 'دعم أولوية وتقارير PDF تنفيذية متقدمة' : 'Priority support & executive PDF reports'}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                setUpgradeModalVisible(false);
+                Alert.alert(
+                  language === 'ar' ? 'الاشتراك في ميزان Plus' : 'Mizan Plus Subscription',
+                  language === 'ar'
+                    ? 'سيتم تفعيل الاشتراك عبر Google Play / App Store قريباً في النسخة القادمة. شكراً لاهتمامك بدعم ميزان!'
+                    : 'In-app subscriptions via Google Play / App Store are launching in the next release. Thank you for supporting MIZAN!'
+                );
+              }}
+              style={{ backgroundColor: '#10B981', paddingVertical: 12, borderRadius: 14, alignItems: 'center' }}
+            >
+              <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 14, color: '#FFFFFF' }}>
+                {language === 'ar' ? '✨ اشترك في ميزان Plus' : '✨ Upgrade to Mizan Plus'}
+              </Text>
+            </Pressable>
+
+            {pendingOfflineQuestion && (
+              <Pressable
+                onPress={() => {
+                  const q = pendingOfflineQuestion;
+                  setPendingOfflineQuestion(null);
+                  setUpgradeModalVisible(false);
+                  handleSendMessage(q, true);
+                }}
+                style={{ paddingVertical: 10, borderRadius: 12, alignItems: 'center', backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border }}
+              >
+                <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.textSecondary }}>
+                  {language === 'ar' ? '⚡ اسأل بالوضع المحلي المجاني الآن' : '⚡ Ask using Free Offline Mode'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }

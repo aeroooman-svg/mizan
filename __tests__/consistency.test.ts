@@ -14,6 +14,7 @@ import { generateMonthlyReport } from '../lib/monthlyReport';
 import { getWidgetData } from '../lib/widgetDataProvider';
 import { getTodaySummary } from '../lib/smartAdvisor';
 import { generateFinancialRecommendations } from '../lib/aiAdvisor';
+import { computeQuotaState, FREE_MONTHLY_AI_LIMIT, PLUS_MONTHLY_AI_LIMIT } from '../lib/aiQuota';
 import { Transaction, Wallet } from '../lib/storage';
 
 function assert(condition: boolean, message: string) {
@@ -245,5 +246,13 @@ export function runConsistencyTests() {
   assert(recs.some((r) => r.id === 'save_high'), 'aiAdvisor should detect high operational savings rate (72%)');
   assert(!recs.some((r) => r.id === 'save_low'), 'aiAdvisor should NOT warn about low savings');
 
-  console.log('✅ All Cross-Screen Consistency Checks Passed! (Engine = PDF = Digest = Widget = Advisor)');
+  // 7. AI Usage Quota & Mizan Plus Tier Enforcement (lib/aiQuota.ts)
+  const freeFresh = computeQuotaState(0, 'free', '2026-12');
+  assert(freeFresh.limit === FREE_MONTHLY_AI_LIMIT && freeFresh.remaining === FREE_MONTHLY_AI_LIMIT && !freeFresh.isExhausted, 'Free quota should start full');
+  const freeExhausted = computeQuotaState(FREE_MONTHLY_AI_LIMIT, 'free', '2026-12');
+  assert(freeExhausted.remaining === 0 && freeExhausted.isExhausted, 'Free quota must be exhausted at limit');
+  const plusActive = computeQuotaState(FREE_MONTHLY_AI_LIMIT, 'plus', '2026-12');
+  assert(plusActive.limit === PLUS_MONTHLY_AI_LIMIT && plusActive.remaining === PLUS_MONTHLY_AI_LIMIT - FREE_MONTHLY_AI_LIMIT && !plusActive.isExhausted, 'Plus quota should remain open past free limit');
+
+  console.log('✅ All Cross-Screen Consistency Checks Passed! (Engine = PDF = Digest = Widget = Advisor + AI Quota)');
 }

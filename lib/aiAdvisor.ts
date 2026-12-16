@@ -129,11 +129,3 @@ export function generateFinancialRecommendations(
 
   return recommendations.sort((a, b) => b.impactScore - a.impactScore);
 }
-
-export const MOCK_AI_CHATS = [
-  {
-    role: 'assistant',
-    messageAr: 'أهلاً بك! أنا مستشارك المالي الذكي. كيف يمكنني مساعدتك في تخطيط أمورك المالية اليوم؟',
-    messageEn: 'Hello! I am your AI Financial Advisor. How can I assist you with your financial planning today?',
-  }
-];
