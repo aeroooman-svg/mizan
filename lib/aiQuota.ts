@@ -8,7 +8,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export const FREE_MONTHLY_AI_LIMIT = 10;
+export const FREE_MONTHLY_AI_LIMIT = 3;
 export const PLUS_MONTHLY_AI_LIMIT = 300;
 
 const AI_QUOTA_STORAGE_KEY = '@mizan_ai_quota_v1';

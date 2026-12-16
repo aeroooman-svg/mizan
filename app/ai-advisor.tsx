@@ -415,7 +415,7 @@ export default function AIAdvisorScreen() {
                   {quota.tier === 'plus'
                     ? (language === 'ar' ? `ميزان Plus • متبقي ${quota.remaining} رسالة` : `Mizan Plus • ${quota.remaining} left`)
                     : quota.isExhausted
-                    ? (language === 'ar' ? 'انتهى رصيدك المجاني هذا الشهر (0 / 10)' : 'Free monthly limit reached (0 / 10)')
+                    ? (language === 'ar' ? `انتهى رصيدك المجاني هذا الشهر (0 / ${quota.limit})` : `Free monthly limit reached (0 / ${quota.limit})`)
                     : (language === 'ar'
                         ? `رصيد Gemini المجاني: ${quota.remaining} / ${quota.limit} هذا الشهر`
                         : `Free Gemini AI: ${quota.remaining} / ${quota.limit} left this month`)}
