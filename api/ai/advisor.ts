@@ -8,7 +8,7 @@
 
 const MAX_QUESTION_LENGTH = 500;
 const MAX_HISTORY_ITEMS = 6;
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-2.5-flash'];
 
 interface MonthSummaryItem {
   month: string;
