@@ -49,6 +49,7 @@ export default function AIAdvisorScreen() {
   const [suggestedQuestions, setSuggestedQuestions] = useState<{ textAr: string; textEn: string }[]>([]);
   const [quota, setQuota] = useState<AiQuotaStatus | null>(null);
   const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
+  const [upgradeConfirmedNotice, setUpgradeConfirmedNotice] = useState(false);
   const [pendingOfflineQuestion, setPendingOfflineQuestion] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList>(null);
@@ -490,22 +491,41 @@ export default function AIAdvisorScreen() {
               </Text>
             </View>
 
-            <Pressable
-              onPress={() => {
-                setUpgradeModalVisible(false);
-                Alert.alert(
-                  language === 'ar' ? 'الاشتراك في ميزان Plus' : 'Mizan Plus Subscription',
-                  language === 'ar'
-                    ? 'سيتم تفعيل الاشتراك عبر Google Play / App Store قريباً في النسخة القادمة. شكراً لاهتمامك بدعم ميزان!'
-                    : 'In-app subscriptions via Google Play / App Store are launching in the next release. Thank you for supporting MIZAN!'
-                );
-              }}
-              style={{ backgroundColor: '#10B981', paddingVertical: 12, borderRadius: 14, alignItems: 'center' }}
-            >
-              <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 14, color: '#FFFFFF' }}>
-                {language === 'ar' ? '✨ اشترك في ميزان Plus' : '✨ Upgrade to Mizan Plus'}
-              </Text>
-            </Pressable>
+            {upgradeConfirmedNotice ? (
+              <View style={{ backgroundColor: '#10B98118', borderColor: '#10B98155', borderWidth: 1, borderRadius: 14, padding: 14, gap: 6 }}>
+                <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: '#10B981' }}>
+                  🎉 {language === 'ar' ? 'قريباً جداً في النسخة القادمة!' : 'Launching Very Soon!'}
+                </Text>
+                <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: colors.text, lineHeight: 19 }}>
+                  {language === 'ar'
+                    ? 'جاري ربط اشتراكات ميزان Plus عبر Google Play و App Store. تم تسجيل اهتمامك وستحصل على إشعار فور التفعيل!'
+                    : 'Mizan Plus subscriptions via Google Play & App Store are launching in the next release. You will be notified as soon as it goes live!'}
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    setUpgradeConfirmedNotice(false);
+                    setUpgradeModalVisible(false);
+                  }}
+                  style={{ backgroundColor: '#10B981', paddingVertical: 10, borderRadius: 12, alignItems: 'center', marginTop: 4 }}
+                >
+                  <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 13, color: '#FFFFFF' }}>
+                    {language === 'ar' ? 'حسناً' : 'Got it'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                  setUpgradeConfirmedNotice(true);
+                }}
+                style={{ backgroundColor: '#10B981', paddingVertical: 12, borderRadius: 14, alignItems: 'center' }}
+              >
+                <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 14, color: '#FFFFFF' }}>
+                  {language === 'ar' ? '✨ اشترك في ميزان Plus' : '✨ Upgrade to Mizan Plus'}
+                </Text>
+              </Pressable>
+            )}
 
             {pendingOfflineQuestion && (
               <Pressable

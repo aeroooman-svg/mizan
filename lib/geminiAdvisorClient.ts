@@ -85,6 +85,60 @@ export async function askGeminiAdvisor(params: {
       percent: pureTotal > 0 ? Math.round((amount / pureTotal) * 100) : 0,
     }));
 
+  // Last month top categories
+  const lastMonthIdx = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
+  const lastMonthYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+  const lastMonthTxns = walletTxns.filter((t) => {
+    const d = new Date(t.date);
+    return d.getMonth() === lastMonthIdx && d.getFullYear() === lastMonthYear;
+  });
+  const lastMonthPure = lastMonthTxns.filter((t) => isOperationalExpenseTx(t));
+  const lastMonthPureTotal = lastMonthPure.reduce((s, t) => s + t.amount, 0);
+  const lastCatMap = new Map<string, number>();
+  for (const tx of lastMonthPure) {
+    lastCatMap.set(tx.category, (lastCatMap.get(tx.category) || 0) + tx.amount);
+  }
+  const lastMonthTopCategories = Array.from(lastCatMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([catId, amount]) => ({
+      name: getCategoryName(catId, language),
+      amount: Math.round(amount * 1000) / 1000,
+      percent: lastMonthPureTotal > 0 ? Math.round((amount / lastMonthPureTotal) * 100) : 0,
+    }));
+
+  // Last 6 months breakdown
+  const monthNamesEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthNamesAr = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  const monthGroups = new Map<string, Transaction[]>();
+  for (const t of walletTxns) {
+    const d = new Date(t.date);
+    if (isNaN(d.getTime())) continue;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (!monthGroups.has(key)) monthGroups.set(key, []);
+    monthGroups.get(key)!.push(t);
+  }
+  const recentMonths = Array.from(monthGroups.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, 6)
+    .map(([key, list]) => {
+      const [yStr, mStr] = key.split('-');
+      const mIdx = parseInt(mStr, 10) - 1;
+      const mFlow = calculateOperationalCashflow(list, walletId);
+      const mPure = list.filter((t) => isOperationalExpenseTx(t));
+      const mCat = new Map<string, number>();
+      for (const tx of mPure) mCat.set(tx.category, (mCat.get(tx.category) || 0) + tx.amount);
+      const topEntry = Array.from(mCat.entries()).sort((a, b) => b[1] - a[1])[0];
+      return {
+        month: `${(language === 'ar' ? monthNamesAr : monthNamesEn)[mIdx]} ${yStr}`,
+        income: Math.round(mFlow.income * 1000) / 1000,
+        expense: Math.round(mFlow.expense * 1000) / 1000,
+        net: Math.round(mFlow.net * 1000) / 1000,
+        topCategory: topEntry ? getCategoryName(topEntry[0], language) : '',
+        topCategoryAmount: topEntry ? Math.round(topEntry[1] * 1000) / 1000 : 0,
+      };
+    });
+
   // Active budgets snapshot
   const budgetList = Object.entries(budgets || {})
     .filter(([, limit]) => limit > 0)
@@ -119,6 +173,8 @@ export async function askGeminiAdvisor(params: {
     roscaNetBalance,
     activeCirclesCount,
     topCategories,
+    lastMonthTopCategories,
+    recentMonths,
     budgets: budgetList,
   };
 
