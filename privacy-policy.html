@@ -1,122 +1,349 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>سياسة الخصوصية - تطبيق ميزان MIZAN</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+    <title>Privacy Policy - MIZAN: Expense &amp; Budget AI (AEROMAN909)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Inter:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
-      * { box-sizing: border-box; }
+      * {
+        box-sizing: border-box;
+      }
       body {
-        font-family: 'Cairo', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-family: 'Inter', 'Cairo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         margin: 0;
-        padding: 40px 20px;
-        background: #090E17;
-        color: #E2E8F0;
-        line-height: 1.8;
+        padding: 36px 16px;
+        background: #090e17;
+        color: #e2e8f0;
+        line-height: 1.75;
       }
       .container {
-        max-width: 800px;
+        max-width: 860px;
         margin: 0 auto;
-        background: #111A2E;
-        border: 1px solid #1F293D;
+        background: #111a2e;
+        border: 1px solid #1f293d;
         border-radius: 20px;
-        padding: 40px;
+        padding: 36px;
         box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
       }
       .header {
         text-align: center;
-        border-bottom: 1px solid #1F293D;
+        border-bottom: 1px solid #1f293d;
         padding-bottom: 24px;
-        margin-bottom: 32px;
+        margin-bottom: 28px;
       }
       .logo {
-        font-size: 32px;
+        font-size: 30px;
         font-weight: 700;
-        color: #10B981;
-        margin-bottom: 8px;
+        color: #10b981;
+        margin-bottom: 6px;
       }
       h1 {
         font-size: 24px;
-        color: #F8FAFC;
-        margin: 0 0 8px 0;
-      }
-      .date {
-        font-size: 14px;
-        color: #94A3B8;
-      }
-      h2 {
-        font-size: 18px;
-        color: #10B981;
-        margin-top: 28px;
-        margin-bottom: 12px;
-      }
-      p, li {
-        color: #CBD5E1;
-        font-size: 15px;
-      }
-      ul {
-        padding-right: 20px;
-        margin-bottom: 16px;
+        color: #f8fafc;
+        margin: 0 0 10px 0;
       }
       .badge {
         display: inline-block;
         background: rgba(16, 185, 129, 0.15);
-        color: #10B981;
-        padding: 4px 12px;
+        color: #10b981;
+        padding: 4px 14px;
         border-radius: 20px;
         font-size: 13px;
         font-weight: 600;
+        margin-bottom: 14px;
+      }
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+        text-align: left;
+        background: #0b1222;
+        border: 1px solid #1f293d;
+        border-radius: 12px;
+        padding: 16px;
+        margin-top: 16px;
+        font-size: 14px;
+      }
+      .meta-item strong {
+        color: #94a3b8;
+        display: block;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .meta-item span {
+        color: #f8fafc;
+        font-weight: 600;
+      }
+      .lang-nav {
+        display: flex;
+        justify-content: center;
+        gap: 12px;
+        margin-top: 16px;
+      }
+      .lang-nav a {
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        color: #38bdf8;
+        padding: 6px 16px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .section-divider {
+        border: 0;
+        border-top: 1px solid #1f293d;
+        margin: 40px 0;
+      }
+      .rtl {
+        direction: rtl;
+        text-align: right;
+        font-family: 'Cairo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      h2 {
+        font-size: 18px;
+        color: #10b981;
+        margin-top: 26px;
+        margin-bottom: 10px;
+      }
+      p,
+      li {
+        color: #cbd5e1;
+        font-size: 15px;
+      }
+      ul {
+        padding-left: 20px;
         margin-bottom: 16px;
+      }
+      .rtl ul {
+        padding-left: 0;
+        padding-right: 20px;
+      }
+      a {
+        color: #38bdf8;
+        text-decoration: none;
       }
       .footer {
         text-align: center;
         margin-top: 40px;
         padding-top: 24px;
-        border-top: 1px solid #1F293D;
+        border-top: 1px solid #1f293d;
         font-size: 14px;
-        color: #64748B;
+        color: #64748b;
       }
-      a {
-        color: #38BDF8;
-        text-decoration: none;
+      @media (max-width: 600px) {
+        .container {
+          padding: 22px 18px;
+        }
       }
     </style>
   </head>
   <body>
     <div class="container">
       <div class="header">
-        <div class="logo">ميزان MIZAN</div>
-        <h1>سياسة الخصوصية وحماية البيانات</h1>
-        <div class="badge">تطبيق مالي آمن وخاص 100%</div>
-        <div class="date">آخر تحديث: يوليو 2026</div>
+        <div class="logo">MIZAN • ميزان</div>
+        <h1>Privacy Policy / سياسة الخصوصية</h1>
+        <div class="badge">Offline-First Personal Finance App • تطبيق مالي آمن وخاص</div>
+
+        <div class="meta-grid">
+          <div class="meta-item">
+            <strong>App Name (Google Play)</strong>
+            <span>MIZAN: Expense &amp; Budget AI / ميزان AI: مصاريف وميزانية</span>
+          </div>
+          <div class="meta-item">
+            <strong>Developer / Publisher</strong>
+            <span>AEROMAN909</span>
+          </div>
+          <div class="meta-item">
+            <strong>Android Package ID</strong>
+            <span>com.aeroooman.mizan</span>
+          </div>
+          <div class="meta-item">
+            <strong>Contact Email</strong>
+            <span><a href="mailto:aeroooman@gmail.com">aeroooman@gmail.com</a></span>
+          </div>
+          <div class="meta-item">
+            <strong>Last Updated</strong>
+            <span>December 26, 2026</span>
+          </div>
+        </div>
+
+        <div class="lang-nav">
+          <a href="#english">English Policy</a>
+          <a href="#arabic">النسخة العربية</a>
+        </div>
       </div>
 
-      <p>مرحباً بكم في تطبيق <strong>ميزان MIZAN</strong>. نحن نلتزم بأعلى معايير الخصوصية لحماية بياناتكم المالية والشخصية. نوضح في هذه الصفحة كيفية التعامل مع بياناتك بشفافية مطلقة.</p>
+      <!-- ENGLISH SECTION -->
+      <section id="english" lang="en" dir="ltr">
+        <p>
+          This Privacy Policy explains how <strong>AEROMAN909</strong> ("Developer", "we", "us", or "our")
+          handles user information in the mobile and web application
+          <strong>MIZAN: Expense &amp; Budget AI</strong> (also listed in Arabic as
+          <strong>ميزان AI: مصاريف وميزانية</strong> and <strong>MIZAN - تتبع المصاريف</strong>, Android
+          package ID <code>com.aeroooman.mizan</code>).
+        </p>
 
-      <h2>1. البيانات التي نجمعها ونعالجها</h2>
-      <ul>
-        <li><strong>المعاملات المالية والمافظ:</strong> تُحفظ بيانات المعاملات والمحافظ وميزانيات الادخار محلياً على جهازك بشكل أساسي عبر التخزين المشفر.</li>
-        <li><strong>البيانات الحيوية (البصمة و Face ID):</strong> يُستخدم نظام المصادقة الخاص بجهازك لتأمين التطبيق، ولا نحفظ أو نطلع على بيانات بصمتك إطلاقاً على أي خادم.</li>
-        <li><strong>صور الفواتير والإيصالات:</strong> تُعالج صور الفواتير التي تقوم بمسحها ضوئياً لغرض استخراج البيانات فقط ولا يتم مشاركتها مع أي أطراف ثالثة.</li>
-      </ul>
+        <h2>1. Data We Collect &amp; Process</h2>
+        <ul>
+          <li>
+            <strong>Financial Records &amp; Wallets:</strong> Transactions, wallets, budgets, savings goals,
+            installments, and ROSCA (Jameya) records are stored locally on your device using local encrypted
+            app storage. We do not access your bank credentials or connect directly to bank accounts.
+          </li>
+          <li>
+            <strong>Optional Cloud Backup &amp; Sync:</strong> If you voluntarily enable cloud sync or
+            backup, your encrypted financial records are synced to secure cloud storage (Supabase) solely to
+            keep your devices in sync and allow data recovery.
+          </li>
+          <li>
+            <strong>Microphone &amp; Voice Input (RECORD_AUDIO):</strong> When you tap the voice entry button
+            to dictate an expense or income, audio is processed ephemerally by the device's speech recognition
+            service solely to convert speech into transaction fields. We do not record, store, or share voice
+            recordings.
+          </li>
+          <li>
+            <strong>Camera &amp; Receipt Scanning (OCR):</strong> When you choose to scan a paper receipt, the
+            image is processed solely to extract the merchant name, date, and amount. Receipt images are not
+            sold or shared with advertisers.
+          </li>
+          <li>
+            <strong>AI Financial Advisor:</strong> When you voluntarily ask the AI Advisor a question, your
+            prompt and aggregated, non-identifying financial summary metrics (such as monthly totals and
+            category percentages) are sent securely over HTTPS to our backend proxy and processed by the
+            Google Gemini API to generate financial guidance.
+          </li>
+          <li>
+            <strong>Biometric Authentication:</strong> Fingerprint and Face ID locks use your device's native
+            operating system authentication APIs. Biometric data never leaves your device and is never
+            accessible to AEROMAN909.
+          </li>
+        </ul>
 
-      <h2>2. تخزين البيانات والأمان</h2>
-      <p>يتم تصميم تطبيق ميزان على مبدأ <em>"الخصوصية أولاً" (Offline-First Privacy)</em>. بياناتك المالية ملك خالص لك، وتخزينها يتم بشكل آمن محلياً على هاتفك. في حال استخدام خدمات النسخ الاحتياطي السحابي، يتم تشفير البيانات بنظام تشفير عالي الأمان.</p>
+        <h2>2. Data Security &amp; Privacy-First Architecture</h2>
+        <p>
+          <strong>MIZAN: Expense &amp; Budget AI</strong> is built on an <em>Offline-First</em> architecture.
+          Your financial data belongs exclusively to you and remains on your device by default. All network
+          communications (optional cloud sync, receipt OCR, and AI Advisor requests) are encrypted in transit
+          via HTTPS/TLS.
+        </p>
 
-      <h2>3. مشاركة البيانات مع أطراف ثالثة</h2>
-      <p>نحن <strong>لا نبيع ولا نؤجر ولا نشارك</strong> أي بيانات شخصية أو مالية مع أي شركات إعلانية أو أطراف خارجية تحت أي ظرف من الظروف.</p>
+        <h2>3. Third-Party Data Sharing</h2>
+        <p>
+          <strong>AEROMAN909</strong> does <strong>not sell, rent, or trade</strong> your personal or
+          financial data to third parties or data brokers. Limited technical processing is performed only by
+          essential service providers when you explicitly invoke those features (such as Google Cloud Vision
+          for receipt OCR, Google Gemini API for the AI Advisor, and Supabase for optional cloud sync).
+        </p>
 
-      <h2>4. حقوقك وحذف البيانات (Account & Data Deletion)</h2>
-      <p>يحق لك في أي وقت مسح كافة بياناتك المالية نهائياً وحذف الحساب من خلال الذهاب إلى <strong>الإعدادات > مسح جميع البيانات</strong> داخل التطبيق، أو بالتواصل معنا لمسح أي بيانات مرتبطة بالحساب السحابي فوراً.</p>
+        <h2>4. Data Retention &amp; Account / Data Deletion</h2>
+        <p>
+          Local data remains on your device until you delete it or uninstall the app. You may permanently
+          erase all financial data at any time inside the app via
+          <strong>Settings &gt; Clear All Data</strong>. To request permanent deletion of any optional cloud
+          backup data associated with your sync account, email us at
+          <a href="mailto:aeroooman@gmail.com">aeroooman@gmail.com</a> and we will complete the deletion
+          promptly.
+        </p>
 
-      <h2>5. التواصل معنا</h2>
-      <p>إذا كان لديك أي استفسار حول سياسة الخصوصية، يمكنك التواصل مع فريق الدعم عبر البريد الإلكتروني: <a href="mailto:aeroooman@gmail.com">aeroooman@gmail.com</a></p>
+        <h2>5. Children's Privacy</h2>
+        <p>
+          <strong>MIZAN: Expense &amp; Budget AI</strong> is a personal finance application intended for a
+          general audience and is not directed to children under 13. We do not knowingly collect personal
+          information from children.
+        </p>
+
+        <h2>6. Contact Us</h2>
+        <p>
+          If you have any questions, privacy requests, or data deletion inquiries regarding
+          <strong>MIZAN: Expense &amp; Budget AI</strong> (<code>com.aeroooman.mizan</code>), please contact
+          the developer <strong>AEROMAN909</strong> at:
+          <a href="mailto:aeroooman@gmail.com">aeroooman@gmail.com</a>
+        </p>
+      </section>
+
+      <hr class="section-divider" />
+
+      <!-- ARABIC SECTION -->
+      <section id="arabic" class="rtl" lang="ar" dir="rtl">
+        <p>
+          توضح سياسة الخصوصية هذه كيفية تعامل المطوّر <strong>AEROMAN909</strong> مع بيانات المستخدمين في
+          تطبيق <strong>ميزان AI: مصاريف وميزانية</strong> (المسجل باللغة الإنجليزية باسم
+          <strong>MIZAN: Expense &amp; Budget AI</strong> وبمعرّف الحزمة
+          <code>com.aeroooman.mizan</code>). نحن نلتزم بأعلى معايير الخصوصية لحماية بياناتك المالية
+          والشخصية بشفافية كاملة.
+        </p>
+
+        <h2>1. البيانات التي نجمعها ونعالجها</h2>
+        <ul>
+          <li>
+            <strong>المعاملات المالية والمحافظ:</strong> تُحفظ بيانات المعاملات والمحافظ والميزانيات
+            والأقساط والجمعيات محلياً على جهازك بشكل أساسي، ولا نطلب أو نصل إلى بيانات دخولك البنكية.
+          </li>
+          <li>
+            <strong>النسخ الاحتياطي والمزامنة السحابية الاختيارية:</strong> في حال تفعيلك الاختياري
+            للمزامنة السحابية، تُحفظ بياناتك عبر اتصال مشفر (Supabase) لغرض مزامنة أجهزتك واستعادة بياناتك
+            فقط.
+          </li>
+          <li>
+            <strong>الميكروفون والإدخال الصوتي (RECORD_AUDIO):</strong> عند استخدامك ميزة تسجيل المصروف
+            بالصوت، يُعالج الصوت لحظياً لتحويله إلى نص داخل المعاملة فقط، ولا يتم تسجيل أو تخزين أو مشاركة
+            أي مقاطع صوتية.
+          </li>
+          <li>
+            <strong>الكاميرا ومسح الفواتير (OCR):</strong> عند تصوير فاتورة، تُعالج الصورة فقط لاستخراج
+            المبلغ والتاريخ واسم المتجر ولا تُشارك مع أي جهات إعلانية.
+          </li>
+          <li>
+            <strong>المستشار المالي بالذكاء الاصطناعي (AI Advisor):</strong> عند سؤالك للمستشار الذكي،
+            يُرسل سؤالك مع ملخص إحصائي رقمي غير تعريفي فقط عبر اتصال مشفر HTTPS إلى واجهة Google Gemini
+            لتقديم نصيحة مالية دقيقة.
+          </li>
+          <li>
+            <strong>البيانات الحيوية (البصمة و Face ID):</strong> تُدار بالكامل عبر نظام تشغيل هاتفك،
+            ولا نطلع عليها أو نحفظها على أي خادم.
+          </li>
+        </ul>
+
+        <h2>2. تخزين البيانات والأمان</h2>
+        <p>
+          يعتمد تطبيق <strong>ميزان AI: مصاريف وميزانية</strong> على مبدأ
+          <em>الخصوصية أولاً (Offline-First)</em>؛ فبياناتك المالية ملك خالص لك وتبقى على جهازك افتراضياً،
+          وجميع الاتصالات الشبكية الاختيارية محمية بتشفير HTTPS/TLS.
+        </p>
+
+        <h2>3. مشاركة البيانات مع أطراف ثالثة</h2>
+        <p>
+          لا يقوم المطوّر <strong>AEROMAN909</strong> ببيع أو تأجير أو مشاركة أي بيانات شخصية أو مالية مع
+          شركات إعلانية أو وسطاء بيانات تحت أي ظرف.
+        </p>
+
+        <h2>4. حقوقك وحذف البيانات (Account &amp; Data Deletion)</h2>
+        <p>
+          يحق لك في أي وقت مسح كافة بياناتك المالية نهائياً من خلال
+          <strong>الإعدادات &gt; مسح جميع البيانات</strong> داخل التطبيق، أو مراسلتنا عبر البريد الإلكتروني
+          <a href="mailto:aeroooman@gmail.com">aeroooman@gmail.com</a> لحذف أي نسخة احتياطية سحابية مرتبطة
+          بحسابك فوراً.
+        </p>
+
+        <h2>5. التواصل معنا</h2>
+        <p>
+          لأي استفسار حول سياسة الخصوصية الخاصة بتطبيق
+          <strong>ميزان AI: مصاريف وميزانية</strong> (<strong>MIZAN: Expense &amp; Budget AI</strong>)،
+          يمكنك التواصل مع المطوّر <strong>AEROMAN909</strong> عبر البريد الإلكتروني:
+          <a href="mailto:aeroooman@gmail.com">aeroooman@gmail.com</a>
+        </p>
+      </section>
 
       <div class="footer">
-        &copy; 2026 MIZAN App. جميع الحقوق محفوظة.
+        &copy; 2026 AEROMAN909 — MIZAN: Expense &amp; Budget AI (com.aeroooman.mizan). All rights reserved.
       </div>
     </div>
   </body>
