@@ -422,6 +422,7 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
     await saveTransaction(transaction);
     setTransactions(prev => [transaction, ...prev]);
     pushSingleTransactionToSupabase(transaction).catch(() => { });
+    import('./storeReview').then(m => m.maybePromptStoreReview()).catch(() => { });
 
     // 2. Process Auto-Savings Rules for Expenses
     if (transaction.type === 'expense') {
