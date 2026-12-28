@@ -25,6 +25,7 @@ import { formatCurrency } from '@/lib/categories';
 import { getExchangeRates, convertAmount } from '@/lib/currencyApi';
 import { getAllPlans, FinancialPlan } from '@/lib/planStorage';
 import { getJameyas, Jameya } from '@/lib/jameyaStorage';
+import { isOperationalExpenseTx } from '@/lib/financialEngine';
 import WalletCardRender from './WalletCardRender';
 
 interface WalletCarouselProps {
@@ -269,9 +270,7 @@ export default function WalletCarousel({
 
           const monthExpenses = transactions
             .filter((t) => {
-              if (t.type !== 'expense' || t.walletId !== wallet.id) return false;
-              if (t.category === 'jameya_savings' || t.category === 'debt_loan') return false;
-              if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') return false;
+              if (t.walletId !== wallet.id || !isOperationalExpenseTx(t)) return false;
               const d = new Date(t.date);
               return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
             })
@@ -288,9 +287,7 @@ export default function WalletCarousel({
 
           const todayExpenses = transactions
             .filter((t) => {
-              if (t.type !== 'expense' || t.walletId !== wallet.id) return false;
-              if (t.category === 'jameya_savings' || t.category === 'debt_loan') return false;
-              if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') return false;
+              if (t.walletId !== wallet.id || !isOperationalExpenseTx(t)) return false;
               const d = new Date(t.date);
               return d.getDate() === todayDate && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
             })

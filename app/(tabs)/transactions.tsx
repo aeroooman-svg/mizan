@@ -35,7 +35,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 import { getExchangeRates, convertAmount } from '@/lib/currencyApi';
 import { getAllTags, Tag, parseTransactionTags } from '@/lib/tagStorage';
-import { calculateOperationalCashflow } from '@/lib/financialEngine';
+import { calculateOperationalCashflow, isSavingsGoalTx } from '@/lib/financialEngine';
 
 type FilterType = 'all' | 'expense' | 'savings' | 'income';
 type ViewMode = 'list' | 'heatmap';
@@ -85,7 +85,7 @@ export default function TransactionsScreen() {
 
   // Helper to check if tx is savings/loans/investments
   const isSavingsTx = (tx: Transaction) => {
-    if (tx.category === 'jameya_savings' || tx.category === 'investment') return true;
+    if (tx.category === 'jameya_savings' || tx.category === 'investment' || isSavingsGoalTx(tx)) return true;
     if (tx.category === 'debt_loan' && tx.type === 'expense') return true; // lending money
     return false;
   };
@@ -493,6 +493,19 @@ export default function TransactionsScreen() {
               <View style={{ backgroundColor: '#8B5CF618', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, marginTop: 2 }}>
                 <Text style={{ color: '#8B5CF6', fontFamily: 'Cairo_700Bold', fontSize: 9 }}>
                   {language === 'ar' ? 'ادخار جمعية' : 'Jameya Savings'}
+                </Text>
+              </View>
+            </View>
+          ) : isSavingsGoalTx(item) ? (
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.transactionAmount, { color: '#F59E0B' }]}>
+                {formatCurrency(displayAmount)} <Text style={styles.currencySymbol}>{currencySymbol}</Text>
+              </Text>
+              <View style={{ backgroundColor: '#F59E0B18', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, marginTop: 2 }}>
+                <Text style={{ color: '#F59E0B', fontFamily: 'Cairo_700Bold', fontSize: 9 }}>
+                  {item.type === 'income'
+                    ? (language === 'ar' ? '🏺 سحب من حصالة' : '🏺 Jar Withdraw')
+                    : (language === 'ar' ? '🏺 حصالة ادخار' : '🏺 Savings Jar')}
                 </Text>
               </View>
             </View>

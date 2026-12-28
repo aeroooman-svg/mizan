@@ -77,6 +77,29 @@ function RootLayoutNav() {
     scheduleDailyReminder(21, 0); // 9:00 PM daily
   }, []);
 
+  // Complete Google OAuth callback if Supabase redirected to Site URL root on Web
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.href.includes('access_token=')) {
+      (async () => {
+        try {
+          const { supabaseCompleteWebOAuthFromUrl } = await import('@/lib/supabaseAuth');
+          const { performLogin, syncWithCloud } = await import('@/lib/syncService');
+          const res = await supabaseCompleteWebOAuthFromUrl();
+          if (res.user) {
+            const displayName =
+              res.user.user_metadata?.full_name ||
+              res.user.user_metadata?.name ||
+              res.user.user_metadata?.username ||
+              res.user.email?.split('@')[0] ||
+              'مستخدم ميزان';
+            await performLogin(displayName, res.user.id);
+            await syncWithCloud();
+          }
+        } catch {}
+      })();
+    }
+  }, []);
+
   // Web iOS touch and selection fixes
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {

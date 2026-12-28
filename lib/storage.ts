@@ -88,6 +88,7 @@ export const transactionSchema = z.object({
   note: z.string().optional(),
   paymentMethod: z.enum(['card', 'cash']).optional(),
   isAtmWithdrawal: z.boolean().optional(),
+  goalId: z.string().optional(),
 });
 
 export interface Transaction {
@@ -107,6 +108,7 @@ export interface Transaction {
   note?: string;
   paymentMethod?: 'card' | 'cash';
   isAtmWithdrawal?: boolean;
+  goalId?: string;
 }
 
 const TRANSACTIONS_KEY = '@mizan_transactions';

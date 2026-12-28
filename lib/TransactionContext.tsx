@@ -24,7 +24,8 @@ import { deleteInstallmentsForWallet } from './installmentStorage';
 import { deleteJameyasForWallet, isJameyaPayoutTransaction } from './jameyaStorage';
 import { getCustomCategories, saveCustomCategory, updateCustomCategory as updateCustomCatInStorage, deleteCustomCategory as deleteCustomCatFromStorage, CustomCategory } from './customCategories';
 import { getRecurringTransactions, updateRecurringTransaction, deleteRecurringTransaction, RecurringTransaction } from './recurringStorage';
-import { getGoals, deleteGoal, getRules, deleteRule } from './goalStorage';
+import { getGoals, deleteGoal, getRules, deleteRule, addFundsToGoal } from './goalStorage';
+import { isOperationalExpenseTx, isOperationalIncomeTx, computeGoalSyncDeltas } from './financialEngine';
 import { getDebts, deleteDebt } from './debtStorage';
 import { useLanguage, globalAppLanguage } from './LanguageContext';
 import { formatCurrency, getCategoryById, setCustomCategoriesInMemory } from './categories';
@@ -297,7 +298,7 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
   const totalIncome = useMemo(() => {
     if (!selectedWallet) return 0;
     return monthlyTransactions
-      .filter(t => (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) || (t.type === 'transfer' && t.toWalletId === selectedWallet.id))
+      .filter(t => isOperationalIncomeTx(t) || (t.type === 'transfer' && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
       .reduce((sum, t) => {
         if (t.type === 'transfer' && t.toWalletId === selectedWallet.id) {
           const fromW = wallets.find(w => w.id === t.walletId);
@@ -311,7 +312,7 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
   const totalExpense = useMemo(() => {
     if (!selectedWallet) return 0;
     return monthlyTransactions
-      .filter(t => (t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal') || (t.type === 'transfer' && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
+      .filter(t => isOperationalExpenseTx(t) || (t.type === 'transfer' && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
       .reduce((sum, t) => sum + t.amount, 0);
   }, [monthlyTransactions, selectedWallet]);
 
@@ -488,7 +489,8 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
                 walletId: transaction.walletId,
                 type: 'expense',
                 amount: diff,
-                category: 'investment',
+                category: 'savings_goal',
+                goalId: rule.targetGoalId,
                 description: language === 'ar' ? 'حصالة الفكة - Round-up' : 'Round-up savings',
                 date: new Date().toISOString(),
                 createdAt: new Date().toISOString(),
@@ -525,7 +527,8 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
                   walletId: transaction.walletId,
                   type: 'expense',
                   amount: penaltyAmount,
-                  category: 'investment',
+                  category: 'savings_goal',
+                  goalId: rule.targetGoalId,
                   description: language === 'ar' ? 'عقوبة تجاوز الميزانية - Penalty' : 'Budget overrun penalty',
                   date: new Date().toISOString(),
                   createdAt: new Date().toISOString(),
@@ -547,18 +550,48 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
   }, [transactions, language, triggerLiveSync]);
 
   const removeTransaction = useCallback(async (id: string) => {
+    const oldTx = transactions.find(t => t.id === id);
     await deleteFromStorage(id);
+    if (oldTx) {
+      try {
+        const allGoals = await getGoals();
+        const deltas = computeGoalSyncDeltas(oldTx, null, allGoals);
+        for (const { goalId, delta } of deltas) {
+          await addFundsToGoal(goalId, delta);
+        }
+      } catch (err) {
+        console.warn('Goal sync on delete failed:', err);
+      }
+    }
     setTransactions(prev => prev.filter(t => t.id !== id));
     deleteTransactionFromSupabase(id).catch(() => { });
     triggerLiveSync();
-  }, [triggerLiveSync]);
+  }, [transactions, triggerLiveSync]);
 
   const updateTransaction = useCallback(async (transaction: Transaction) => {
-    await updateInStorage(transaction);
-    setTransactions(prev => prev.map(t => t.id === transaction.id ? transaction : t));
-    pushSingleTransactionToSupabase(transaction).catch(() => { });
+    const oldTx = transactions.find(t => t.id === transaction.id);
+    // Preserve goalId from original record when edited via generic transaction form
+    const mergedTx: Transaction =
+      oldTx?.goalId && !transaction.goalId
+        ? { ...transaction, goalId: oldTx.goalId }
+        : transaction;
+
+    await updateInStorage(mergedTx);
+    if (oldTx) {
+      try {
+        const allGoals = await getGoals();
+        const deltas = computeGoalSyncDeltas(oldTx, mergedTx, allGoals);
+        for (const { goalId, delta } of deltas) {
+          await addFundsToGoal(goalId, delta);
+        }
+      } catch (err) {
+        console.warn('Goal sync on update failed:', err);
+      }
+    }
+    setTransactions(prev => prev.map(t => t.id === mergedTx.id ? mergedTx : t));
+    pushSingleTransactionToSupabase(mergedTx).catch(() => { });
     triggerLiveSync();
-  }, [triggerLiveSync]);
+  }, [transactions, triggerLiveSync]);
 
   const addWallet = useCallback(async (name: string, currency: CurrencyCode, icon: string, color: string, cardStyle?: CardStyle, sharedWith?: string, excludeFromTotal?: boolean, initialBalance?: number): Promise<Wallet> => {
     let userId: string | undefined = undefined;

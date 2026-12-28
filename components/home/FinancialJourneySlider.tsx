@@ -11,7 +11,8 @@ import {
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
+import { LinearGradient } from 'expo-linear-gradient';
 import Colors from '@/constants/colors';
 import { FinancialPlan } from '@/lib/planStorage';
 import { SavingsGoal } from '@/lib/goalStorage';
@@ -21,6 +22,7 @@ import { formatCurrency, getCategoryById } from '@/lib/categories';
 import { getCategoryName } from '@/lib/i18n';
 import { getRecurringTransactions, RecurringTransaction } from '@/lib/recurringStorage';
 import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
+import { isOperationalExpenseTx } from '@/lib/financialEngine';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 interface FinancialJourneySliderProps {
@@ -127,8 +129,7 @@ export default function FinancialJourneySlider({
     let prevMonthToDateTotal = 0;
 
     walletTransactions.forEach(tx => {
-      const isExpense = tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan';
-      if (!isExpense) return;
+      if (!isOperationalExpenseTx(tx)) return;
 
       const d = new Date(tx.date);
       const txYear = d.getFullYear();
@@ -613,107 +614,226 @@ export default function FinancialJourneySlider({
           </ScrollView>
         </View>
 
-        {/* CARD 3: الأهداف المالية وحصالة الادخار المبتكرة */}
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Ionicons name="trophy" size={18} color="#F59E0B" />
-              <Text style={styles.cardTitle}>
-                {loc('أهداف الادخار والحصالات', 'Savings Goals & Jars', 'സമ്പാദ്യ ലക്ഷ്യങ്ങളും ഹുണ്ടികകളും')}
-              </Text>
-            </View>
-            <Pressable onPress={() => router.push('/savings-goals')}>
-              <Text style={styles.cardAction}>{loc('إدارة ⚙️', 'Manage ⚙️', 'മാനേജ് ⚙️')}</Text>
-            </Pressable>
-          </View>
-
-          {goals.length > 0 ? (
-            <View style={{ gap: 10 }}>
-              <View style={styles.goalContentRow}>
-                <View style={styles.svgRingContainer}>
-                  <Svg width={72} height={72}>
-                    <Circle cx={36} cy={36} r={28} fill="none" stroke={colors.border} strokeWidth={6} />
-                    <Circle
-                      cx={36}
-                      cy={36}
-                      r={28}
-                      fill="none"
-                      stroke="#F59E0B"
-                      strokeWidth={6}
-                      strokeDasharray={`${(goalProgress / 100) * 2 * Math.PI * 28} ${2 * Math.PI * 28}`}
-                      strokeLinecap="round"
-                      transform="rotate(-90 36 36)"
-                    />
-                  </Svg>
-                  <View style={styles.svgCenterText}>
-                    <Text style={styles.svgPctText}>{goalProgress}%</Text>
-                  </View>
+        {/* CARD 3: الأهداف المالية وحصالة الادخار المبتكرة — Premium Vault Redesign */}
+        <LinearGradient
+          colors={[colors.surface, colors.surface]}
+          style={[
+            styles.card,
+            {
+              borderColor: goals.length > 0 ? '#F59E0B45' : colors.border,
+              padding: 0,
+              overflow: 'hidden',
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={['rgba(245, 158, 11, 0.14)', 'rgba(16, 185, 129, 0.06)', 'transparent']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={{ flex: 1, padding: 16, justifyContent: 'space-between', gap: 12 }}
+          >
+            {/* Header */}
+            <View style={[styles.cardHeader, { marginBottom: 0 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={styles.vaultIconBadge}>
+                  <Ionicons name="trophy" size={16} color="#F59E0B" />
                 </View>
-
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.goalCountText}>
-                    {loc(`تم توفير بـ ${goals.length} حصالات:`, `Saved in ${goals.length} Jars:`, `${goals.length} ലക്ഷ്യങ്ങളിൽ സമ്പാദിച്ചത്:`)}
+                <View>
+                  <Text style={styles.cardTitle}>
+                    {loc('أهداف الادخار والحصالات', 'Savings Goals & Jars', 'സമ്പാദ്യ ലക്ഷ്യങ്ങളും ഹുണ്ടികകളും')}
                   </Text>
-                  <Text style={styles.goalSavedSub}>
-                    {formatCurrency(totalGoalSaved, language)} {currencySymbol}
-                  </Text>
-                  <Text style={styles.goalTargetSub}>
-                    {loc(`إجمالي المستهدف: ${formatCurrency(totalGoalTarget, language)}`, `Target: ${formatCurrency(totalGoalTarget, language)}`, `ആകെ ലക്ഷ്യം: ${formatCurrency(totalGoalTarget, language)}`)}
-                  </Text>
+                  {goals.length > 0 && (
+                    <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 10, color: colors.textSecondary, marginTop: -2 }}>
+                      {loc(
+                        `${goals.length} ${goals.length === 1 ? 'حصالة نشطة' : 'حصالات نشطة'} • خزنة ذكية`,
+                        `${goals.length} Active ${goals.length === 1 ? 'Jar' : 'Jars'} • Smart Vault`,
+                        `${goals.length} സജീവ ലക്ഷ്യങ്ങൾ`
+                      )}
+                    </Text>
+                  )}
                 </View>
               </View>
-
-              {/* Nearest Active Goal Preview Bar */}
-              {goals[0] && (
-                <Pressable
-                  onPress={() => router.push('/savings-goals')}
-                  style={{
-                    backgroundColor: colors.surfaceAlt,
-                    padding: 8,
-                    borderRadius: 12,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    gap: 4,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11, color: colors.text }} numberOfLines={1}>
-                      🎯 {goals[0].name}
-                    </Text>
-                    <Text style={{ fontFamily: 'Cairo_700Bold', fontSize: 11, color: '#F59E0B' }}>
-                      {Math.min(100, Math.round((goals[0].savedAmount / goals[0].targetAmount) * 100))}%
-                    </Text>
-                  </View>
-                  <View style={{ height: 4, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' }}>
-                    <View
-                      style={{
-                        height: '100%',
-                        width: `${Math.min(100, Math.round((goals[0].savedAmount / goals[0].targetAmount) * 100))}%`,
-                        backgroundColor: '#F59E0B',
-                        borderRadius: 2,
-                      }}
-                    />
-                  </View>
-                </Pressable>
-              )}
-            </View>
-          ) : (
-            <View style={styles.emptyCardContent}>
-              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#F59E0B18', alignItems: 'center', justifyContent: 'center' }}>
-                <Ionicons name="trophy-outline" size={22} color="#F59E0B" />
-              </View>
-              <Text style={styles.emptyCardText}>
-                {loc('لا توجد أهداف ادخار مفعلة بعد', 'No savings goals created yet', 'സമ്പാദ്യ ലക്ഷ്യങ്ങളൊന്നും ഉണ്ടാക്കിയിട്ടില്ല')}
-              </Text>
               <Pressable
-                onPress={() => router.push('/savings-goals')}
-                style={styles.cardBtn}
+                onPress={() => {
+                  try { Haptics.selectionAsync(); } catch {}
+                  router.push('/savings-goals');
+                }}
+                style={styles.vaultManagePill}
               >
-                <Text style={styles.cardBtnText}>{loc('+ إنشاء هدف ادخار', '+ New Goal', '+ പുതിയ സമ്പാദ്യ ലക്ഷ്യം')}</Text>
+                <Text style={styles.vaultManagePillText}>{loc('إدارة', 'Manage', 'മാനേജ്')}</Text>
+                <Ionicons name={isAr ? 'chevron-back' : 'chevron-forward'} size={13} color="#F59E0B" />
               </Pressable>
             </View>
-          )}
-        </View>
+
+            {goals.length > 0 ? (
+              <>
+                {/* Hero Progress Panel */}
+                <View style={styles.vaultHeroPanel}>
+                  <View style={styles.vaultRingWrapper}>
+                    <Svg width={86} height={86}>
+                      <Defs>
+                        <SvgLinearGradient id="vaultRingGrad" x1="0" y1="0" x2="1" y2="1">
+                          <Stop offset="0%" stopColor="#F59E0B" />
+                          <Stop offset="100%" stopColor="#10B981" />
+                        </SvgLinearGradient>
+                      </Defs>
+                      <Circle
+                        cx={43}
+                        cy={43}
+                        r={34}
+                        fill="none"
+                        stroke={colors.border}
+                        strokeWidth={7}
+                        opacity={0.55}
+                      />
+                      <Circle
+                        cx={43}
+                        cy={43}
+                        r={34}
+                        fill="none"
+                        stroke="url(#vaultRingGrad)"
+                        strokeWidth={7}
+                        strokeDasharray={`${(goalProgress / 100) * 2 * Math.PI * 34} ${2 * Math.PI * 34}`}
+                        strokeLinecap="round"
+                        transform="rotate(-90 43 43)"
+                      />
+                    </Svg>
+                    <View style={styles.svgCenterText}>
+                      <Text style={styles.vaultRingPct}>{goalProgress}%</Text>
+                      <Text style={styles.vaultRingSub}>{loc('مكتمل', 'done', 'പൂർത്തിയായി')}</Text>
+                    </View>
+                  </View>
+
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <View>
+                      <Text style={styles.vaultSavedLabel}>
+                        {loc('إجمالي المدخرات في الحصالات', 'Total Saved in Jars', 'ആകെ സമ്പാദ്യം')}
+                      </Text>
+                      <Text style={styles.vaultSavedValue} numberOfLines={1} adjustsFontSizeToFit>
+                        {formatCurrency(totalGoalSaved, language)}{' '}
+                        <Text style={{ fontSize: 13, color: '#F59E0B' }}>{currencySymbol}</Text>
+                      </Text>
+                    </View>
+
+                    <View style={styles.vaultMiniStatsRow}>
+                      <View style={styles.vaultMiniStat}>
+                        <Text style={styles.vaultMiniStatLabel}>{loc('المستهدف', 'Target', 'ലക്ഷ്യം')}</Text>
+                        <Text style={styles.vaultMiniStatVal} numberOfLines={1}>
+                          {formatCurrency(totalGoalTarget, language)}
+                        </Text>
+                      </View>
+                      <View style={styles.vaultMiniDivider} />
+                      <View style={styles.vaultMiniStat}>
+                        <Text style={styles.vaultMiniStatLabel}>{loc('المتبقي', 'Left', 'ബാക്കി')}</Text>
+                        <Text style={[styles.vaultMiniStatVal, { color: '#10B981' }]} numberOfLines={1}>
+                          {formatCurrency(Math.max(0, totalGoalTarget - totalGoalSaved), language)}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Active Jars Breakdown (up to 2 jars) */}
+                <View style={{ gap: 7 }}>
+                  {goals.slice(0, 2).map((goal, idx) => {
+                    const pct = goal.targetAmount > 0
+                      ? Math.min(100, Math.round((goal.savedAmount / goal.targetAmount) * 100))
+                      : 0;
+                    const accent = idx === 0 ? '#F59E0B' : '#10B981';
+                    return (
+                      <Pressable
+                        key={goal.id}
+                        onPress={() => {
+                          try { Haptics.selectionAsync(); } catch {}
+                          router.push('/savings-goals');
+                        }}
+                        style={({ pressed }) => [styles.vaultJarRow, pressed && { opacity: 0.85 }]}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                            <View style={[styles.vaultJarDot, { backgroundColor: accent }]} />
+                            <Text style={styles.vaultJarName} numberOfLines={1}>
+                              {goal.name}
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={styles.vaultJarAmounts}>
+                              {formatCurrency(goal.savedAmount, language)} / {formatCurrency(goal.targetAmount, language)}
+                            </Text>
+                            <View style={[styles.vaultJarPctPill, { backgroundColor: accent + '22' }]}>
+                              <Text style={[styles.vaultJarPctText, { color: accent }]}>{pct}%</Text>
+                            </View>
+                          </View>
+                        </View>
+                        <View style={styles.vaultProgressTrack}>
+                          <LinearGradient
+                            colors={idx === 0 ? ['#F59E0B', '#FBBF24'] : ['#10B981', '#34D399']}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 0 }}
+                            style={[styles.vaultProgressFill, { width: `${Math.max(pct, 2)}%` }]}
+                          />
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {/* Primary Action CTA */}
+                <Pressable
+                  onPress={() => {
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+                    router.push('/savings-goals');
+                  }}
+                  style={({ pressed }) => [pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] }]}
+                >
+                  <LinearGradient
+                    colors={['#F59E0B', '#D97706']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.vaultCtaBtn}
+                  >
+                    <Ionicons name="add-circle" size={16} color="#090E17" />
+                    <Text style={styles.vaultCtaText}>
+                      {goals.length > 2
+                        ? loc(`عرض كل الحصالات (${goals.length}) وإيداع`, `View All ${goals.length} Jars & Deposit`, `എല്ലാ ലക്ഷ്യങ്ങളും കാണുക`)
+                        : loc('إيداع أو تعديل الحصالات', 'Deposit or Manage Jars', 'നിക്ഷേപിക്കുക / മാനേജ് ചെയ്യുക')}
+                    </Text>
+                    <Ionicons name={isAr ? 'arrow-back' : 'arrow-forward'} size={15} color="#090E17" />
+                  </LinearGradient>
+                </Pressable>
+              </>
+            ) : (
+              <View style={styles.emptyCardContent}>
+                <LinearGradient
+                  colors={['#F59E0B30', '#10B98120']}
+                  style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#F59E0B45' }}
+                >
+                  <Ionicons name="trophy" size={26} color="#F59E0B" />
+                </LinearGradient>
+                <Text style={[styles.cardTitle, { fontSize: 14, marginTop: 4 }]}>
+                  {loc('ابدأ أول حصالة ادخار لك اليوم', 'Start Your First Savings Jar', 'ആദ്യ സമ്പാദ്യ ലക്ഷ്യം തുടങ്ങുക')}
+                </Text>
+                <Text style={styles.emptyCardText}>
+                  {loc('خصّص مبالغ للطوارئ أو السفر بدون ما تتحسب عليك كمصاريف', 'Set aside money for emergencies or travel separately from spending', 'ചെലവുകളിൽ നിന്ന് മാറ്റി സമ്പാദിക്കുക')}
+                </Text>
+                <Pressable
+                  onPress={() => router.push('/savings-goals')}
+                  style={({ pressed }) => [pressed && { opacity: 0.85 }, { width: '100%', marginTop: 4 }]}
+                >
+                  <LinearGradient
+                    colors={['#F59E0B', '#D97706']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.vaultCtaBtn}
+                  >
+                    <Ionicons name="add-circle" size={16} color="#090E17" />
+                    <Text style={styles.vaultCtaText}>{loc('إنشاء أول حصالة ادخار', 'Create First Savings Jar', 'പുതിയ ലക്ഷ്യം സൃഷ്ടിക്കുക')}</Text>
+                  </LinearGradient>
+                </Pressable>
+              </View>
+            )}
+          </LinearGradient>
+        </LinearGradient>
       </ScrollView>
 
       {/* Pagination Dots */}
@@ -973,5 +1093,158 @@ const getStyles = (colors: any, cardWidth: number) =>
     dotActive: {
       width: 20,
       backgroundColor: colors.primary,
+    },
+    vaultIconBadge: {
+      width: 32,
+      height: 32,
+      borderRadius: 11,
+      backgroundColor: 'rgba(245, 158, 11, 0.16)',
+      borderWidth: 1,
+      borderColor: 'rgba(245, 158, 11, 0.35)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    vaultManagePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: 'rgba(245, 158, 11, 0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(245, 158, 11, 0.32)',
+    },
+    vaultManagePillText: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 11,
+      color: '#F59E0B',
+    },
+    vaultHeroPanel: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      backgroundColor: colors.surfaceAlt + 'CC',
+      borderRadius: 16,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    vaultRingWrapper: {
+      width: 86,
+      height: 86,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    vaultRingPct: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 17,
+      color: colors.text,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    vaultRingSub: {
+      fontFamily: 'Cairo_600SemiBold',
+      fontSize: 9,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    vaultSavedLabel: {
+      fontFamily: 'Cairo_600SemiBold',
+      fontSize: 10,
+      color: colors.textSecondary,
+    },
+    vaultSavedValue: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 20,
+      color: colors.text,
+      marginTop: -2,
+    },
+    vaultMiniStatsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface + 'CC',
+      borderRadius: 10,
+      paddingVertical: 5,
+      paddingHorizontal: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    vaultMiniStat: {
+      flex: 1,
+    },
+    vaultMiniStatLabel: {
+      fontFamily: 'Cairo_600SemiBold',
+      fontSize: 9,
+      color: colors.textSecondary,
+    },
+    vaultMiniStatVal: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 11,
+      color: colors.text,
+    },
+    vaultMiniDivider: {
+      width: 1,
+      height: 22,
+      backgroundColor: colors.border,
+      marginHorizontal: 8,
+    },
+    vaultJarRow: {
+      backgroundColor: colors.surfaceAlt + 'B0',
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 6,
+    },
+    vaultJarDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    vaultJarName: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 12,
+      color: colors.text,
+      flex: 1,
+    },
+    vaultJarAmounts: {
+      fontFamily: 'Cairo_600SemiBold',
+      fontSize: 10,
+      color: colors.textSecondary,
+    },
+    vaultJarPctPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 6,
+    },
+    vaultJarPctText: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 10,
+    },
+    vaultProgressTrack: {
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+    },
+    vaultProgressFill: {
+      height: '100%',
+      borderRadius: 3,
+    },
+    vaultCtaBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      borderRadius: 13,
+    },
+    vaultCtaText: {
+      fontFamily: 'Cairo_700Bold',
+      fontSize: 12,
+      color: '#090E17',
     },
   });

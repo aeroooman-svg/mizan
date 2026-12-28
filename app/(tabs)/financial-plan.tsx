@@ -31,6 +31,7 @@ import { getDebts } from '@/lib/debtStorage';
 import { getRecurringTransactions, RecurringTransaction } from '@/lib/recurringStorage';
 import { getInstallmentPlans, InstallmentPlan } from '@/lib/installmentStorage';
 import { getJameyas, Jameya, getJameyaTotalNetBalance } from '@/lib/jameyaStorage';
+import { isOperationalExpenseTx } from '@/lib/financialEngine';
 import Svg, { Circle, Rect } from 'react-native-svg';
 import Methodology3DSelector from '@/components/Methodology3DSelector';
 import { KakeiboSection } from '@/components/financial-plan/KakeiboSection';
@@ -487,7 +488,7 @@ export default function FinancialPlanScreen() {
     const currentYear = new Date().getFullYear();
     const currentMonthTx = walletTransactions.filter(t => {
       const d = new Date(t.date);
-      return t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+      return isOperationalExpenseTx(t) && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
     });
 
     const pillarMap = {

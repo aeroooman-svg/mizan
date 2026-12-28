@@ -12,6 +12,7 @@ import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { formatCurrency, getCategoryById } from '@/lib/categories';
 import { getCategoryName, Language } from '@/lib/i18n';
+import { isOperationalExpenseTx, isOperationalIncomeTx, isSavingsMovementTx } from '@/lib/financialEngine';
 
 interface MonthlyBreakdownModalProps {
   visible: boolean;
@@ -60,30 +61,30 @@ export const MonthlyBreakdownModal: React.FC<MonthlyBreakdownModalProps> = ({
 
   // Sub totals calculation
   const pureExp = monthlyTransactions
-    .filter(tr => tr.type === 'expense' && tr.category !== 'jameya_savings' && tr.category !== 'debt_loan')
+    .filter(tr => isOperationalExpenseTx(tr))
     .reduce((s, tr) => s + tr.amount, 0);
   const transfersOut = monthlyTransactions
-    .filter(tr => tr.type === 'transfer' && (!selectedWallet || tr.walletId === selectedWallet.id))
+    .filter(tr => tr.type === 'transfer' && (!selectedWallet || tr.walletId === selectedWallet.id) && !tr.isAtmWithdrawal && tr.category !== 'atm_withdrawal')
     .reduce((s, tr) => s + tr.amount, 0);
 
   const pureInc = monthlyTransactions
-    .filter(tr => tr.type === 'income' && tr.category !== 'debt_loan')
+    .filter(tr => isOperationalIncomeTx(tr))
     .reduce((s, tr) => s + tr.amount, 0);
   const transfersIn = monthlyTransactions
-    .filter(tr => tr.type === 'transfer' && selectedWallet && tr.toWalletId === selectedWallet.id)
+    .filter(tr => tr.type === 'transfer' && selectedWallet && tr.toWalletId === selectedWallet.id && !tr.isAtmWithdrawal && tr.category !== 'atm_withdrawal')
     .reduce((s, tr) => s + tr.amount, 0);
 
   // Filter transactions based on breakdownType and search
   const currentFilteredTxns = monthlyTransactions
     .filter(tr => {
       if (isExp) {
-        return tr.type === 'expense' && tr.category !== 'jameya_savings' && tr.category !== 'debt_loan';
+        return isOperationalExpenseTx(tr);
       } else if (isInc) {
-        return (tr.type === 'income' && tr.category !== 'debt_loan') || (tr.type === 'transfer' && selectedWallet && tr.toWalletId === selectedWallet.id);
+        return isOperationalIncomeTx(tr) || (tr.type === 'transfer' && selectedWallet && tr.toWalletId === selectedWallet.id && !tr.isAtmWithdrawal && tr.category !== 'atm_withdrawal');
       } else if (isTrans) {
-        return tr.type === 'transfer' && (!selectedWallet || tr.walletId === selectedWallet.id);
+        return tr.type === 'transfer' && (!selectedWallet || tr.walletId === selectedWallet.id) && !tr.isAtmWithdrawal && tr.category !== 'atm_withdrawal';
       } else {
-        return tr.category === 'jameya_savings' || tr.category === 'savings_goal' || tr.category === 'goal_deposit';
+        return isSavingsMovementTx(tr);
       }
     })
     .filter(tr => {
@@ -91,7 +92,8 @@ export const MonthlyBreakdownModal: React.FC<MonthlyBreakdownModalProps> = ({
       const q = breakdownSearchQuery.toLowerCase();
       const catName = getCategoryName(tr.category, language).toLowerCase();
       const note = (tr.note || '').toLowerCase();
-      return catName.includes(q) || note.includes(q);
+      const desc = (tr.description || '').toLowerCase();
+      return catName.includes(q) || note.includes(q) || desc.includes(q);
     });
 
   const totalVal = isExp
@@ -101,8 +103,8 @@ export const MonthlyBreakdownModal: React.FC<MonthlyBreakdownModalProps> = ({
     : isTrans
     ? transfersOut
     : monthlyTransactions
-        .filter(tr => tr.category === 'jameya_savings' || tr.category === 'savings_goal' || tr.category === 'goal_deposit')
-        .reduce((s, tr) => s + tr.amount, 0);
+        .filter(tr => isSavingsMovementTx(tr))
+        .reduce((s, tr) => s + (tr.type === 'income' ? -tr.amount : tr.amount), 0);
 
   const totalColor = isExp
     ? colors.expense

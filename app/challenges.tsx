@@ -23,6 +23,7 @@ import { useTheme } from '@/lib/ThemeContext';
 import { getFinancialPlan, getAllPlans, FinancialPlan } from '@/lib/planStorage';
 import { getBudgetsForWallet } from '@/lib/budgetStorage';
 import { getJameyas, Jameya } from '@/lib/jameyaStorage';
+import { isOperationalExpenseTx } from '@/lib/financialEngine';
 import { expenseCategories } from '@/lib/categories';
 import {
   CustomChallenge,
@@ -397,7 +398,6 @@ export default function ChallengesScreen() {
     return activeWalletTransactions
       .filter(t => {
         if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') return false;
-        if (t.category === 'jameya_savings' || t.category === 'debt_loan') return false;
         const d = new Date(t.date);
         const isToday = (
           d.getFullYear() === currentYear &&
@@ -405,7 +405,7 @@ export default function ChallengesScreen() {
           d.getDate() === todayDate
         );
         if (!isToday) return false;
-        if (t.type === 'expense') return true;
+        if (isOperationalExpenseTx(t)) return true;
         if (t.type === 'transfer' && (!activeWalletObj || t.walletId === activeWalletObj.id)) return true;
         return false;
       })
@@ -441,8 +441,7 @@ export default function ChallengesScreen() {
         if (wPlan && Number(activeMonthlyExpense) > 0) {
           const wMonthExpenses = transactions
             .filter(t => {
-              if (t.walletId !== w.id || t.isAtmWithdrawal || t.category === 'atm_withdrawal') return false;
-              if (t.category === 'jameya_savings' || t.category === 'debt_loan') return false;
+              if (t.walletId !== w.id || !isOperationalExpenseTx(t)) return false;
               const d = new Date(t.date);
               return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
             })
@@ -473,8 +472,7 @@ export default function ChallengesScreen() {
       if (wPlan && Number(activeMonthlyExpense) > 0) {
         const wMonthExpenses = transactions
           .filter(t => {
-            if (t.walletId !== targetW.id || t.isAtmWithdrawal || t.category === 'atm_withdrawal') return false;
-            if (t.category === 'jameya_savings' || t.category === 'debt_loan') return false;
+            if (t.walletId !== targetW.id || !isOperationalExpenseTx(t)) return false;
             const d = new Date(t.date);
             return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
           })

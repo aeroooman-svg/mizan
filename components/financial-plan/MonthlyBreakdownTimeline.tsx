@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FinancialPlan } from '@/lib/planStorage';
 import { formatCurrency } from '@/lib/categories';
 import { isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
+import { isSavingsGoalTx } from '@/lib/financialEngine';
 import { resolveReportCategoryName } from '@/lib/financialReportAnalytics';
 
 interface MonthlyBreakdownTimelineProps {
@@ -131,6 +132,9 @@ export const MonthlyBreakdownTimeline: React.FC<MonthlyBreakdownTimelineProps> =
       if (tx.category === 'debt_loan') {
         if (tx.type === 'expense') bucket.loansGiven += tx.amount;
         else if (tx.type === 'income') bucket.loansCollected += tx.amount;
+        continue;
+      }
+      if (isSavingsGoalTx(tx)) {
         continue;
       }
 

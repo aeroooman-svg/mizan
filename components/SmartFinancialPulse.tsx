@@ -7,6 +7,7 @@ import { useLanguage } from '@/lib/LanguageContext';
 import { Transaction, Wallet } from '@/lib/storage';
 import { formatCurrency, getCategoryById } from '@/lib/categories';
 import { getCategoryName } from '@/lib/i18n';
+import { isOperationalExpenseTx } from '@/lib/financialEngine';
 
 interface SmartFinancialPulseProps {
   transactions: Transaction[];
@@ -59,9 +60,9 @@ export default function SmartFinancialPulse({
     let prevMonthToDateTotal = 0;
 
     relevantTx.forEach(tx => {
-      // Treat consumption expenses and outgoing transfers as spending/outflows
-      const isExpense = (tx.type === 'expense' && tx.category !== 'jameya_savings' && tx.category !== 'debt_loan') ||
-        (tx.type === 'transfer' && wallet && tx.walletId === wallet.id);
+      // Treat consumption expenses and outgoing transfers as spending/outflows (excludes savings jars, ROSCA, loans, ATM)
+      const isExpense = isOperationalExpenseTx(tx) ||
+        (tx.type === 'transfer' && wallet && tx.walletId === wallet.id && !tx.isAtmWithdrawal && tx.category !== 'atm_withdrawal');
 
       if (!isExpense) return;
 

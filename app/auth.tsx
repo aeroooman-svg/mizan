@@ -24,6 +24,7 @@ import {
   supabaseSignUp,
   supabaseResetPassword,
   supabaseOAuthSignIn,
+  supabaseCompleteWebOAuthFromUrl,
   signInAsLocalGuest,
   getCurrentUser,
   OAuthProvider,
@@ -47,10 +48,7 @@ export default function AuthScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [biometricSupported, setBiometricSupported] = useState(false);
 
-  // Quick direct cloud sync modal for Google / Apple / Hotmail
-  const [socialModalVisible, setSocialModalVisible] = useState(false);
-  const [socialProvider, setSocialProvider] = useState<'google' | 'apple' | 'azure'>('google');
-  const [socialEmail, setSocialEmail] = useState('');
+  const [oauthError, setOauthError] = useState<string | null>(null);
 
   useEffect(() => {
     async function checkBio() {
@@ -60,6 +58,28 @@ export default function AuthScreen() {
       } catch {}
     }
     checkBio();
+
+    // Complete Google OAuth callback automatically when returning on Web
+    if (Platform.OS === 'web') {
+      (async () => {
+        const res = await supabaseCompleteWebOAuthFromUrl();
+        if (res.user) {
+          setOauthLoading('google');
+          const displayName =
+            res.user.user_metadata?.full_name ||
+            res.user.user_metadata?.name ||
+            res.user.user_metadata?.username ||
+            res.user.email?.split('@')[0] ||
+            'مستخدم ميزان';
+          await performLogin(displayName, res.user.id);
+          await syncWithCloud();
+          setOauthLoading(null);
+          router.replace('/(tabs)' as any);
+        } else if (res.error) {
+          setOauthError(res.error);
+        }
+      })();
+    }
   }, []);
 
   // 1. Biometric Fast Auth
@@ -98,77 +118,47 @@ export default function AuthScreen() {
     }
   };
 
-  // 2. Cloud OAuth Button Handler
+  // 2. Real Supabase Cloud OAuth Button Handler (Google on Mobile & Web)
   const handleOAuthClick = async (provider: OAuthProvider) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); } catch {}
+    setOauthError(null);
+    setOauthLoading(provider);
 
-    // On mobile native, try direct OAuth flow first; on Web or if fallback is active, open clean branded modal
-    if (Platform.OS !== 'web') {
-      try {
-        setOauthLoading(provider);
-        const result = await supabaseOAuthSignIn(provider);
-        if (result.user) {
-          const displayName =
-            result.user.user_metadata?.full_name ||
-            result.user.user_metadata?.name ||
-            result.user.user_metadata?.username ||
-            result.user.email?.split('@')[0] ||
-            'مستخدم ميزان';
-
-          await performLogin(displayName, result.user.id);
-          await syncWithCloud();
-
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          router.replace('/(tabs)' as any);
-          return;
-        }
-      } catch {}
-      setOauthLoading(null);
-    }
-
-    // Open dedicated high-speed cloud linking modal
-    setSocialProvider(provider);
-    setSocialEmail('');
-    setSocialModalVisible(true);
-  };
-
-  // 3. Fast Cloud Account Sync Submit
-  const handleSocialSubmit = async () => {
-    const cleanEmail = socialEmail.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      Alert.alert(
-        isAr ? 'تنبيه' : 'Notice',
-        isAr ? 'يرجى إدخال بريد إلكتروني صحيح' : 'Please enter a valid email'
-      );
-      return;
-    }
-
-    setLoading(true);
-    setSocialModalVisible(false);
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const result = await supabaseOAuthSignIn(provider);
+      if (result.redirected) {
+        // Browser is redirecting to Google Sign-In
+        return;
+      }
+      if (result.user) {
+        const displayName =
+          result.user.user_metadata?.full_name ||
+          result.user.user_metadata?.name ||
+          result.user.user_metadata?.username ||
+          result.user.email?.split('@')[0] ||
+          'مستخدم ميزان';
 
-      const cleanId = cleanEmail.replace(/[^a-zA-Z0-9]/g, '_');
-      const deterministicUserId = `usr_${socialProvider}_${cleanId}`;
-      const displayName = cleanEmail.split('@')[0] || cleanEmail;
+        await performLogin(displayName, result.user.id);
+        await syncWithCloud();
 
-      await performLogin(displayName, deterministicUserId);
-      await syncWithCloud();
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      if (Platform.OS === 'web') {
+        try { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); } catch {}
         router.replace('/(tabs)' as any);
-      } else {
-        Alert.alert(
-          isAr ? 'تم تسجيل الدخول والمزامنة 🎉' : 'Sign-In Success 🎉',
-          isAr ? `أهلاً بك ${displayName}! تم ربط وتأمين حسابك سحابياً بنجاح.` : `Welcome ${displayName}! Cloud account synced.`,
-          [{ text: isAr ? 'دخول التطبيق' : 'Continue', onPress: () => router.replace('/(tabs)' as any) }]
-        );
+        return;
+      }
+      if (result.error) {
+        setOauthError(result.error);
+        if (Platform.OS !== 'web') {
+          Alert.alert(isAr ? 'تنبيه' : 'Notice', result.error);
+        }
       }
     } catch (err: any) {
-      Alert.alert(isAr ? 'خطأ' : 'Error', err?.message || 'Could not complete sign in');
+      const msg = err?.message || (isAr ? 'تعذر تسجيل الدخول عبر Google' : 'Google Sign-In failed');
+      setOauthError(msg);
+      if (Platform.OS !== 'web') {
+        Alert.alert(isAr ? 'خطأ' : 'Error', msg);
+      }
     } finally {
-      setLoading(false);
+      setOauthLoading(null);
     }
   };
 
@@ -384,13 +374,12 @@ export default function AuthScreen() {
           </Text>
         </View>
 
-        {/* Social Cloud OAuth Buttons (Google, Apple, Microsoft/Hotmail) */}
+        {/* Real Google Cloud OAuth Sign-In */}
         <View style={styles.oauthContainer}>
           <Text style={styles.oauthSectionTitle}>
             {isAr ? 'تسجيل الدخول السحابي السريع' : 'Fast Cloud Sign-In'}
           </Text>
           <View style={styles.oauthButtonsGrid}>
-            {/* Google */}
             <Pressable
               onPress={() => handleOAuthClick('google')}
               disabled={oauthLoading !== null}
@@ -405,51 +394,18 @@ export default function AuthScreen() {
               ) : (
                 <>
                   <Ionicons name="logo-google" size={20} color="#EA4335" />
-                  <Text style={[styles.oauthBtnText, { color: colors.text }]}>Google</Text>
-                </>
-              )}
-            </Pressable>
-
-            {/* Apple */}
-            <Pressable
-              onPress={() => handleOAuthClick('apple')}
-              disabled={oauthLoading !== null}
-              style={({ pressed }) => [
-                styles.oauthBtn,
-                styles.oauthBtnApple,
-                (pressed || oauthLoading === 'apple') && { opacity: 0.8 },
-              ]}
-            >
-              {oauthLoading === 'apple' ? (
-                <ActivityIndicator size="small" color={colors.text} />
-              ) : (
-                <>
-                  <Ionicons name="logo-apple" size={20} color={colors.text} />
-                  <Text style={[styles.oauthBtnText, { color: colors.text }]}>Apple</Text>
-                </>
-              )}
-            </Pressable>
-
-            {/* Microsoft / Hotmail / Outlook */}
-            <Pressable
-              onPress={() => handleOAuthClick('azure')}
-              disabled={oauthLoading !== null}
-              style={({ pressed }) => [
-                styles.oauthBtn,
-                styles.oauthBtnMicrosoft,
-                (pressed || oauthLoading === 'azure') && { opacity: 0.8 },
-              ]}
-            >
-              {oauthLoading === 'azure' ? (
-                <ActivityIndicator size="small" color="#00A4EF" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="microsoft" size={20} color="#00A4EF" />
-                  <Text style={[styles.oauthBtnText, { color: colors.text }]}>Hotmail / Outlook</Text>
+                  <Text style={[styles.oauthBtnText, { color: colors.text }]}>
+                    {isAr ? 'المتابعة بحساب Google' : 'Continue with Google'}
+                  </Text>
                 </>
               )}
             </Pressable>
           </View>
+          {oauthError ? (
+            <Text style={{ fontFamily: 'Cairo_600SemiBold', fontSize: 12, color: '#EF4444', textAlign: 'center', marginTop: 4 }}>
+              {oauthError}
+            </Text>
+          ) : null}
         </View>
 
         {/* Divider */}
@@ -662,136 +618,6 @@ export default function AuthScreen() {
           </Text>
         </Pressable>
       </ScrollView>
-
-      {/* Direct Cloud Linking Modal */}
-      <Modal
-        visible={socialModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSocialModalVisible(false)}
-      >
-        <Pressable style={styles.modalBackdrop} onPress={() => setSocialModalVisible(false)}>
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
-            <View style={styles.modalHeader}>
-              <View
-                style={[
-                  styles.modalIconBox,
-                  {
-                    backgroundColor:
-                      socialProvider === 'google'
-                        ? '#EA433518'
-                        : socialProvider === 'azure'
-                        ? '#00A4EF18'
-                        : colors.primary + '18',
-                  },
-                ]}
-              >
-                {socialProvider === 'google' ? (
-                  <Ionicons name="logo-google" size={24} color="#EA4335" />
-                ) : socialProvider === 'apple' ? (
-                  <Ionicons name="logo-apple" size={24} color={colors.text} />
-                ) : (
-                  <MaterialCommunityIcons name="microsoft" size={24} color="#00A4EF" />
-                )}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>
-                  {socialProvider === 'google'
-                    ? (isAr ? 'ربط حساب Google السحابي' : 'Connect Google Account')
-                    : socialProvider === 'apple'
-                    ? (isAr ? 'ربط حساب Apple السحابي' : 'Connect Apple Account')
-                    : (isAr ? 'ربط حساب Hotmail / Outlook' : 'Connect Microsoft Account')}
-                </Text>
-                <Text style={styles.modalSubtitle}>
-                  {isAr
-                    ? 'أدخل بريدك الإلكتروني لربط حسابك فوراً ومزامنة جميع معاملاتك المالية بأمان:'
-                    : 'Enter your email address to sync your finances securely:'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={[styles.inputContainer, { marginBottom: 8 }]}>
-              <Ionicons name="mail-outline" size={20} color={colors.textTertiary} style={styles.inputIcon} />
-              <TextInput
-                value={socialEmail}
-                onChangeText={setSocialEmail}
-                placeholder={
-                  socialProvider === 'google'
-                    ? 'yourname@gmail.com'
-                    : socialProvider === 'apple'
-                    ? 'user@icloud.com'
-                    : 'user@outlook.com / hotmail.com'
-                }
-                placeholderTextColor={colors.textTertiary}
-                style={[styles.input, isAr ? styles.inputAr : styles.inputEn]}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                autoFocus
-              />
-            </View>
-
-            {/* Quick Domain Suffix Helpers */}
-            <View style={styles.domainChipsRow}>
-              {socialProvider === 'google' && (
-                <Pressable
-                  onPress={() => {
-                    const prefix = socialEmail.split('@')[0] || '';
-                    setSocialEmail(prefix ? `${prefix}@gmail.com` : '@gmail.com');
-                  }}
-                  style={styles.domainChip}
-                >
-                  <Text style={styles.domainChipText}>@gmail.com</Text>
-                </Pressable>
-              )}
-
-              {socialProvider === 'azure' && (
-                <>
-                  <Pressable
-                    onPress={() => {
-                      const prefix = socialEmail.split('@')[0] || '';
-                      setSocialEmail(prefix ? `${prefix}@outlook.com` : '@outlook.com');
-                    }}
-                    style={styles.domainChip}
-                  >
-                    <Text style={styles.domainChipText}>@outlook.com</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      const prefix = socialEmail.split('@')[0] || '';
-                      setSocialEmail(prefix ? `${prefix}@hotmail.com` : '@hotmail.com');
-                    }}
-                    style={styles.domainChip}
-                  >
-                    <Text style={styles.domainChipText}>@hotmail.com</Text>
-                  </Pressable>
-                </>
-              )}
-
-              {socialProvider === 'apple' && (
-                <Pressable
-                  onPress={() => {
-                    const prefix = socialEmail.split('@')[0] || '';
-                    setSocialEmail(prefix ? `${prefix}@icloud.com` : '@icloud.com');
-                  }}
-                  style={styles.domainChip}
-                >
-                  <Text style={styles.domainChipText}>@icloud.com</Text>
-                </Pressable>
-              )}
-            </View>
-
-            <View style={styles.modalActions}>
-              <Pressable onPress={() => setSocialModalVisible(false)} style={styles.modalCancelBtn}>
-                <Text style={styles.modalCancelText}>{isAr ? 'إلغاء' : 'Cancel'}</Text>
-              </Pressable>
-
-              <Pressable onPress={handleSocialSubmit} style={styles.modalConfirmBtn}>
-                <Text style={styles.modalConfirmText}>{isAr ? 'ربط ومزامنة' : 'Sync Now'}</Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -804,6 +630,9 @@ const getStyles = (colors: any, theme: string) =>
     },
     scrollContent: {
       flexGrow: 1,
+      width: '100%',
+      maxWidth: 460,
+      alignSelf: 'center',
       paddingHorizontal: 20,
       paddingTop: Platform.OS === 'ios' ? 56 : Platform.OS === 'web' ? 44 : 32,
       paddingBottom: 40,

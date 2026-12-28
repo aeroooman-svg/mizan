@@ -26,6 +26,7 @@ import MonthlyDigestModal from '@/components/MonthlyDigestModal';
 import Svg, { Circle, Rect, Text as SvgText, Path, Defs, LinearGradient as SvgGradient, Stop, G } from 'react-native-svg';
 import { getBudgetsForWallet, setCategoryBudget, removeCategoryBudget } from '@/lib/budgetStorage';
 import { getJameyas, Jameya, getJameyaTotalNetBalance, isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
+import { isOperationalExpenseTx, isOperationalIncomeTx, isSavingsGoalTx } from '@/lib/financialEngine';
 import { getDebts, Debt } from '@/lib/debtStorage';
 import { getGoals, SavingsGoal } from '@/lib/goalStorage';
 import { getFinancialPlan, FinancialPlan } from '@/lib/planStorage';
@@ -247,13 +248,13 @@ export default function StatsScreen() {
 
       const income = txns
         .filter(t =>
-          (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+          isOperationalIncomeTx(t) ||
           (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
         )
         .reduce((s, t) => s + t.amount, 0);
 
       const expense = txns
-        .filter(t => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+        .filter(t => isOperationalExpenseTx(t))
         .reduce((s, t) => s + t.amount, 0);
 
       const transfersOut = txns
@@ -300,9 +301,9 @@ export default function StatsScreen() {
     const isExpense = viewType === 'expense';
     const filtered = activeTransactions.filter(t => {
       if (isExpense) {
-        return t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan';
+        return isOperationalExpenseTx(t);
       } else {
-        return t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t);
+        return isOperationalIncomeTx(t);
       }
     });
 
@@ -537,12 +538,12 @@ export default function StatsScreen() {
           const v = toTarget(t.amount, t.walletId);
           if (isJameyaPayoutTransaction(t)) roscaNetFlow += v;
           else if (t.category === 'debt_loan') loansNetFlow += v;
-          else operationalIncome += v;
+          else if (!isSavingsGoalTx(t)) operationalIncome += v;
         } else if (t.type === 'expense' && includedIds.has(t.walletId)) {
           const v = toTarget(t.amount, t.walletId);
           if (t.category === 'jameya_savings') roscaNetFlow -= v;
           else if (t.category === 'debt_loan') loansNetFlow -= v;
-          else operationalOutflow += v;
+          else if (!isSavingsGoalTx(t)) operationalOutflow += v;
         } else if (t.type === 'transfer') {
           if (t.toWalletId && includedIds.has(t.toWalletId) && !includedIds.has(t.walletId)) {
             operationalIncome += toTarget(t.amount, t.walletId);
@@ -554,11 +555,11 @@ export default function StatsScreen() {
         if (t.type === 'income') {
           if (isJameyaPayoutTransaction(t)) roscaNetFlow += t.amount;
           else if (t.category === 'debt_loan') loansNetFlow += t.amount;
-          else operationalIncome += t.amount;
+          else if (!isSavingsGoalTx(t)) operationalIncome += t.amount;
         } else if (t.type === 'expense') {
           if (t.category === 'jameya_savings') roscaNetFlow -= t.amount;
           else if (t.category === 'debt_loan') loansNetFlow -= t.amount;
-          else operationalOutflow += t.amount;
+          else if (!isSavingsGoalTx(t)) operationalOutflow += t.amount;
         } else if (t.type === 'transfer') {
           if (selectedWallet && t.toWalletId === selectedWallet.id) {
             operationalIncome += toTarget(t.amount, t.walletId);
@@ -819,8 +820,8 @@ export default function StatsScreen() {
       });
       data.push({
         day: d,
-        income: dayTxns.filter(t => (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id)).reduce((s, t) => s + t.amount, 0),
-        expense: dayTxns.filter(t => ((t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id)) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal').reduce((s, t) => s + t.amount, 0),
+        income: dayTxns.filter(t => isOperationalIncomeTx(t) || (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')).reduce((s, t) => s + t.amount, 0),
+        expense: dayTxns.filter(t => isOperationalExpenseTx(t) || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')).reduce((s, t) => s + t.amount, 0),
       });
     }
     return data;
@@ -836,23 +837,23 @@ export default function StatsScreen() {
     });
 
     const currentMonthExpense = monthlyTransactions
-      .filter(t => ((t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id)) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      .filter(t => isOperationalExpenseTx(t) || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
       .reduce((s, t) => s + t.amount, 0);
 
     const prevMonthExpense = prevMonthTxns
-      .filter(t => ((t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id)) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      .filter(t => isOperationalExpenseTx(t) || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
       .reduce((s, t) => s + t.amount, 0);
 
     const currentMonthIncome = monthlyTransactions
       .filter(t =>
-        (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+        isOperationalIncomeTx(t) ||
         (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
       )
       .reduce((s, t) => s + t.amount, 0);
 
     const prevMonthIncome = prevMonthTxns
       .filter(t =>
-        (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+        isOperationalIncomeTx(t) ||
         (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
       )
       .reduce((s, t) => s + t.amount, 0);
@@ -877,7 +878,7 @@ export default function StatsScreen() {
     });
 
     const lastYearExpense = lastYearTxns
-      .filter(t => (t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id))
+      .filter(t => isOperationalExpenseTx(t) || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
       .reduce((s, t) => s + t.amount, 0);
 
     let yoyExpenseChangePercent = 0;
@@ -904,11 +905,11 @@ export default function StatsScreen() {
 
   // Recalculate income/expense totals for selected month
   const monthlyIncome = useMemo(() => {
-    return monthlyTransactions.filter(t => t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)).reduce((s, t) => s + t.amount, 0);
+    return monthlyTransactions.filter(t => isOperationalIncomeTx(t)).reduce((s, t) => s + t.amount, 0);
   }, [monthlyTransactions]);
 
   const monthlyExpense = useMemo(() => {
-    return monthlyTransactions.filter(t => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal').reduce((s, t) => s + t.amount, 0);
+    return monthlyTransactions.filter(t => isOperationalExpenseTx(t)).reduce((s, t) => s + t.amount, 0);
   }, [monthlyTransactions]);
 
   const monthlyJameyaSavings = useMemo(() => {
@@ -923,8 +924,8 @@ export default function StatsScreen() {
 
   const monthlyGoalSavings = useMemo(() => {
     return monthlyTransactions
-      .filter(t => t.category === 'savings_goal' || t.category === 'goal_deposit')
-      .reduce((s, t) => s + t.amount, 0);
+      .filter(t => isSavingsGoalTx(t))
+      .reduce((s, t) => s + (t.type === 'income' ? -t.amount : t.amount), 0);
   }, [monthlyTransactions]);
 
   const monthlyTotalSavings = useMemo(() => {
@@ -934,13 +935,13 @@ export default function StatsScreen() {
   // Yearly aggregates and comprehensive insights
   const yearlyIncome = useMemo(() => {
     return yearlyTransactions
-      .filter(t => t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t))
+      .filter(t => isOperationalIncomeTx(t))
       .reduce((s, t) => s + t.amount, 0);
   }, [yearlyTransactions]);
 
   const yearlyExpense = useMemo(() => {
     return yearlyTransactions
-      .filter(t => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      .filter(t => isOperationalExpenseTx(t))
       .reduce((s, t) => s + t.amount, 0);
   }, [yearlyTransactions]);
 
@@ -956,8 +957,8 @@ export default function StatsScreen() {
 
   const yearlyGoalSavings = useMemo(() => {
     return yearlyTransactions
-      .filter(t => t.category === 'savings_goal' || t.category === 'goal_deposit')
-      .reduce((s, t) => s + t.amount, 0);
+      .filter(t => isSavingsGoalTx(t))
+      .reduce((s, t) => s + (t.type === 'income' ? -t.amount : t.amount), 0);
   }, [yearlyTransactions]);
 
   const yearlyTotalSavings = useMemo(() => {
@@ -973,14 +974,14 @@ export default function StatsScreen() {
 
   const prevYearExpense = useMemo(() => {
     return prevYearTransactions
-      .filter(t => ((t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan') || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id)) && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+      .filter(t => isOperationalExpenseTx(t) || (t.type === 'transfer' && selectedWallet && t.walletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
       .reduce((s, t) => s + t.amount, 0);
   }, [prevYearTransactions, selectedWallet]);
 
   const prevYearIncome = useMemo(() => {
     return prevYearTransactions
       .filter(t =>
-        (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) ||
+        isOperationalIncomeTx(t) ||
         (t.type === 'transfer' && selectedWallet && t.toWalletId === selectedWallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
       )
       .reduce((s, t) => s + t.amount, 0);

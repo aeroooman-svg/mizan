@@ -8,7 +8,7 @@
  * for the exact same dataset — preventing any future regression or divergence.
  */
 
-import { calculateOperationalCashflow } from '../lib/financialEngine';
+import { calculateOperationalCashflow, computeGoalSyncDeltas, isSavingsGoalTx } from '../lib/financialEngine';
 import { computeFinancialReportData } from '../lib/financialReportAnalytics';
 import { generateMonthlyReport } from '../lib/monthlyReport';
 import { getWidgetData } from '../lib/widgetDataProvider';
@@ -189,6 +189,29 @@ export function runConsistencyTests() {
       walletId: 'w_main',
       createdAt: todayIso,
     },
+    // Legacy savings jar deposit (saved before v1.0.13 with category='investment')
+    {
+      id: 'tx_jar_legacy_deposit',
+      type: 'expense',
+      amount: 400,
+      category: 'investment',
+      description: 'Manual saving for goal: Emergency',
+      date: todayIso,
+      walletId: 'w_main',
+      createdAt: todayIso,
+    },
+    // New savings jar withdrawal (with goalId + savings_goal category)
+    {
+      id: 'tx_jar_withdraw',
+      type: 'income',
+      amount: 50,
+      category: 'savings_goal',
+      goalId: 'g_emergency',
+      description: 'Withdraw savings from goal: Emergency',
+      date: todayIso,
+      walletId: 'w_main',
+      createdAt: todayIso,
+    },
   ];
 
   // Expected canonical operational numbers for w_main
@@ -246,7 +269,28 @@ export function runConsistencyTests() {
   assert(recs.some((r) => r.id === 'save_high'), 'aiAdvisor should detect high operational savings rate (72%)');
   assert(!recs.some((r) => r.id === 'save_low'), 'aiAdvisor should NOT warn about low savings');
 
-  // 7. AI Usage Quota & Mizan Plus Tier Enforcement (lib/aiQuota.ts)
+  // 7. Savings Jar Two-Way Edit/Delete Sync (computeGoalSyncDeltas)
+  const mockGoals = [{ id: 'g_emergency', name: 'Emergency', walletId: 'w_main' }];
+  const legacyJarTx = txns.find((t) => t.id === 'tx_jar_legacy_deposit')!;
+  assert(isSavingsGoalTx(legacyJarTx), 'Legacy jar deposit must be recognized by isSavingsGoalTx');
+
+  // Editing 400 -> 300 on legacy jar deposit must reduce Emergency jar by 100
+  const editDeltas = computeGoalSyncDeltas(legacyJarTx, { ...legacyJarTx, amount: 300 }, mockGoals);
+  assert(editDeltas.length === 1 && editDeltas[0].goalId === 'g_emergency' && editDeltas[0].delta === -100,
+    `Editing legacy jar 400->300 expected delta -100, got ${JSON.stringify(editDeltas)}`);
+
+  // Deleting 400 deposit must reduce Emergency jar by 400
+  const deleteDeltas = computeGoalSyncDeltas(legacyJarTx, null, mockGoals);
+  assert(deleteDeltas.length === 1 && deleteDeltas[0].goalId === 'g_emergency' && deleteDeltas[0].delta === -400,
+    `Deleting jar 400 deposit expected delta -400, got ${JSON.stringify(deleteDeltas)}`);
+
+  // Editing 50 withdrawal -> 20 withdrawal must return +30 to Emergency jar
+  const jarWithdrawTx = txns.find((t) => t.id === 'tx_jar_withdraw')!;
+  const withdrawEditDeltas = computeGoalSyncDeltas(jarWithdrawTx, { ...jarWithdrawTx, amount: 20 }, mockGoals);
+  assert(withdrawEditDeltas.length === 1 && withdrawEditDeltas[0].goalId === 'g_emergency' && withdrawEditDeltas[0].delta === 30,
+    `Editing jar withdrawal 50->20 expected delta +30, got ${JSON.stringify(withdrawEditDeltas)}`);
+
+  // 8. AI Usage Quota & Mizan Plus Tier Enforcement (lib/aiQuota.ts)
   const freeFresh = computeQuotaState(0, 'free', '2026-12');
   assert(freeFresh.limit === FREE_MONTHLY_AI_LIMIT && freeFresh.remaining === FREE_MONTHLY_AI_LIMIT && !freeFresh.isExhausted, 'Free quota should start full');
   const freeExhausted = computeQuotaState(FREE_MONTHLY_AI_LIMIT, 'free', '2026-12');

@@ -1,7 +1,7 @@
 import { Transaction, Wallet } from './storage';
 import { Language, getCategoryName, getCurrencyName } from './i18n';
 import { Category, getCategoryById, formatCurrency } from './categories';
-import { isRoscaPayoutTx, isOperationalExpenseTx, isOperationalIncomeTx } from './financialEngine';
+import { isRoscaPayoutTx, isOperationalExpenseTx, isOperationalIncomeTx, isSavingsGoalTx } from './financialEngine';
 
 export function resolveReportCategoryName(
   catId: string,
@@ -241,6 +241,9 @@ export function computeFinancialReportData(
       continue;
     }
     if (t.isAtmWithdrawal || t.category === 'atm_withdrawal') {
+      continue;
+    }
+    if (isSavingsGoalTx(t)) {
       continue;
     }
 

@@ -20,6 +20,7 @@ import { Transaction } from '@/lib/storage';
 import { formatCurrency, getCategoryById } from '@/lib/categories';
 import { getCategoryName } from '@/lib/i18n';
 import { isJameyaPayoutTransaction } from '@/lib/jameyaStorage';
+import { isSavingsGoalTx } from '@/lib/financialEngine';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -57,8 +58,7 @@ export default function SpendingHeatmapWidget({
     if (
       tx.category === 'jameya_savings' ||
       tx.category === 'investment' ||
-      tx.category === 'savings_goal' ||
-      tx.category === 'goal_deposit'
+      isSavingsGoalTx(tx)
     ) return true;
     if (tx.category === 'debt_loan' && tx.type === 'expense') return true; // lending to someone
     return false;

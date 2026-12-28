@@ -41,6 +41,7 @@ export const incomeCategories: Category[] = [
 export const specialCategories: Category[] = [
   { id: 'atm_withdrawal', name: 'ATM Cash Withdrawal', nameAr: 'سحب نقدي (ATM)', icon: 'local-atm', iconFamily: 'MaterialIcons', color: '#0284C7' },
   { id: 'misc_cash', name: 'Cash Petty / Misc', nameAr: 'نثريات كاش', icon: 'payments', iconFamily: 'MaterialIcons', color: '#10B981' },
+  { id: 'savings_goal', name: 'Savings Jar', nameAr: 'حصالة ادخار', nameMl: 'സമ്പാദ്യ ഹുണ്ടിക', nameHi: 'बचत लक्ष्य', icon: 'savings', iconFamily: 'MaterialIcons', color: '#F59E0B' },
 ];
 
 let customCategoriesInMemory: Category[] = [];

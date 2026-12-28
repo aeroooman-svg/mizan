@@ -8,7 +8,7 @@
 import { Transaction, Wallet } from './storage';
 import { getCategoryName } from './i18n';
 import { formatCurrency } from './categories';
-import { isJameyaPayoutTransaction } from './jameyaStorage';
+import { isOperationalExpenseTx, isOperationalIncomeTx, isSavingsMovementTx } from './financialEngine';
 
 export interface MonthlyReportData {
   monthName: string;
@@ -63,11 +63,11 @@ export function generateMonthlyReport(
   });
 
   const totalIncome = currentMonthTx
-    .filter((t) => (t.type === 'income' && t.category !== 'debt_loan' && !isJameyaPayoutTransaction(t)) || (t.type === 'transfer' && wallet && t.toWalletId === wallet.id))
+    .filter((t) => isOperationalIncomeTx(t) || (t.type === 'transfer' && wallet && t.toWalletId === wallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal'))
     .reduce((s, t) => s + t.amount, 0);
 
   const pureExpense = currentMonthTx
-    .filter((t) => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+    .filter((t) => isOperationalExpenseTx(t))
     .reduce((s, t) => s + t.amount, 0);
 
   const transfersOut = currentMonthTx
@@ -77,14 +77,14 @@ export function generateMonthlyReport(
   const totalExpense = pureExpense + transfersOut;
 
   const totalJameyaSavings = currentMonthTx
-    .filter((t) => t.category === 'jameya_savings')
-    .reduce((s, t) => s + t.amount, 0);
+    .filter((t) => isSavingsMovementTx(t))
+    .reduce((s, t) => s + (t.type === 'income' ? -t.amount : t.amount), 0);
 
   const netSavings = totalIncome - totalExpense;
   const savingsRatePercent = totalIncome > 0 ? Math.max(0, Math.round((netSavings / totalIncome) * 100)) : 0;
 
   const prevPureExpense = prevMonthTx
-    .filter((t) => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan' && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
+    .filter((t) => isOperationalExpenseTx(t))
     .reduce((s, t) => s + t.amount, 0);
   const prevTransfersOut = prevMonthTx
     .filter((t) => t.type === 'transfer' && wallet && t.walletId === wallet.id && !t.isAtmWithdrawal && t.category !== 'atm_withdrawal')
@@ -96,7 +96,7 @@ export function generateMonthlyReport(
   // Top spending category
   const categorySums: Record<string, number> = {};
   currentMonthTx
-    .filter((t) => t.type === 'expense' && t.category !== 'jameya_savings' && t.category !== 'debt_loan')
+    .filter((t) => isOperationalExpenseTx(t))
     .forEach((t) => {
       categorySums[t.category] = (categorySums[t.category] || 0) + t.amount;
     });

@@ -117,50 +117,102 @@ export async function supabaseGetUser(accessToken: string): Promise<SupabaseUser
 }
 
 /**
- * Real OAuth Sign-In for Google, Apple, and Microsoft/Hotmail/Outlook (Azure)
+ * Complete Supabase OAuth on Web when redirected back with #access_token=... in URL.
+ */
+export async function supabaseCompleteWebOAuthFromUrl(): Promise<{
+  user: SupabaseUser | null;
+  session: AuthSession | null;
+  error?: string;
+}> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return { user: null, session: null };
+  }
+
+  try {
+    const fullUrl = window.location.href;
+    if (!fullUrl.includes('access_token=') && !fullUrl.includes('error=')) {
+      return { user: null, session: null };
+    }
+
+    const { accessToken, refreshToken, error } = parseAuthUrl(fullUrl);
+    // Clean sensitive token fragment from address bar immediately
+    try {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch {}
+
+    if (error) {
+      return { user: null, session: null, error };
+    }
+
+    if (accessToken) {
+      const user = await supabaseGetUser(accessToken);
+      if (user) {
+        const provider = user.user_metadata?.provider || 'google';
+        const session: AuthSession = {
+          access_token: accessToken,
+          refresh_token: refreshToken || '',
+          user,
+        };
+        await saveSession(session, provider);
+        return { user, session };
+      }
+    }
+    return { user: null, session: null, error: 'تعذر التحقق من جلسة المصادقة' };
+  } catch (err: any) {
+    return { user: null, session: null, error: err?.message || 'خطأ في إكمال تسجيل الدخول' };
+  }
+}
+
+/**
+ * Real OAuth Sign-In for Google (and other enabled Supabase providers)
  */
 export async function supabaseOAuthSignIn(
   provider: OAuthProvider
-): Promise<{ user: SupabaseUser | null; session: AuthSession | null; error?: string }> {
+): Promise<{ user: SupabaseUser | null; session: AuthSession | null; error?: string; redirected?: boolean }> {
   try {
+    // On Web, redirect directly to Supabase OAuth authorize endpoint
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const redirectUrl = `${window.location.origin}/auth`;
+      const authUrl = `${AUTH_URL}/authorize?provider=${provider}&redirect_to=${encodeURIComponent(redirectUrl)}`;
+      window.location.assign(authUrl);
+      return { user: null, session: null, redirected: true };
+    }
+
     const redirectUrl = Linking.createURL('auth-callback');
     const authUrl = `${AUTH_URL}/authorize?provider=${provider}&redirect_to=${encodeURIComponent(redirectUrl)}`;
 
     // In native mobile app with WebBrowser
-    if (Platform.OS !== 'web') {
-      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
-        showInRecents: true,
-        preferEphemeralSession: false,
-      });
+    const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
+      showInRecents: true,
+      preferEphemeralSession: false,
+    });
 
-      if (result.type === 'success' && result.url) {
-        const { accessToken, refreshToken, error } = parseAuthUrl(result.url);
+    if (result.type === 'success' && result.url) {
+      const { accessToken, refreshToken, error } = parseAuthUrl(result.url);
 
-        if (error) {
-          return { user: null, session: null, error };
-        }
-
-        if (accessToken) {
-          const user = await supabaseGetUser(accessToken);
-          if (user) {
-            const session: AuthSession = {
-              access_token: accessToken,
-              refresh_token: refreshToken || '',
-              user,
-            };
-            await saveSession(session, provider);
-            return { user, session };
-          }
-        }
-      } else if (result.type === 'cancel' || result.type === 'dismiss') {
-        return { user: null, session: null, error: 'تم إلغاء عملية تسجيل الدخول' };
+      if (error) {
+        return { user: null, session: null, error };
       }
+
+      if (accessToken) {
+        const user = await supabaseGetUser(accessToken);
+        if (user) {
+          const session: AuthSession = {
+            access_token: accessToken,
+            refresh_token: refreshToken || '',
+            user,
+          };
+          await saveSession(session, provider);
+          return { user, session };
+        }
+      }
+    } else if (result.type === 'cancel' || result.type === 'dismiss') {
+      return { user: null, session: null, error: 'تم إلغاء عملية تسجيل الدخول' };
     }
 
-    // On Web or fallback, indicate fallback modal should be used
-    return { user: null, session: null, error: 'USE_FALLBACK' };
+    return { user: null, session: null, error: 'تعذر إكمال تسجيل الدخول عبر Google، يرجى المحاولة مرة أخرى' };
   } catch (err: any) {
-    return { user: null, session: null, error: err?.message || 'USE_FALLBACK' };
+    return { user: null, session: null, error: err?.message || 'تعذر الاتصال بخدمة تسجيل الدخول' };
   }
 }
 
